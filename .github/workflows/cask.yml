@@ -29,12 +29,7 @@ jobs:
           version: 2026.11.14
           install_args: dprint actionlint shellcheck rust
       - name: Check files, workflows, and the release verifier
-        run: |
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/kiseki-cask-target"
-          mise run check
-          verifier="$CARGO_TARGET_DIR/debug/kiseki-cask-release-checker"
-          test -x "$verifier"
-          printf 'CASK_VERIFY=%s\n' "$verifier" >> "$GITHUB_ENV"
+        run: mise run check
       - name: Check local cask style
         run: mise run lint:cask
       - name: Tap the proposed checkout
@@ -58,14 +53,14 @@ jobs:
           brew install --cask --require-sha --appdir="$app_dir" "$CASK_TOKEN"
           codesign --verify --deep --strict --verbose=2 "$app_bundle"
           spctl --assess --type execute --verbose=2 "$app_bundle"
-          "$CASK_VERIFY" --verify-installed --dmg "$dmg_path"
+          mise run cask:verify -- --verify-installed --dmg "$dmg_path"
       - name: Seed cleanup fixtures
-        run: '"$CASK_VERIFY" --cleanup-fixtures seed'
+        run: mise run cask:verify -- --cleanup-fixtures seed
       - name: Verify ordinary uninstall preserves data
         run: |
           brew uninstall --cask "$CASK_TOKEN"
           test ! -e "${RUNNER_TEMP}/kiseki-apps/Kiseki.app"
-          "$CASK_VERIFY" --cleanup-fixtures verify-uninstall
+          mise run cask:verify -- --cleanup-fixtures verify-uninstall
       - name: Verify zap removes only app data
         run: |
           # The ordinary uninstall removes this cask's individual trust.
@@ -73,7 +68,7 @@ jobs:
             brew trust --cask "$CASK_TOKEN"
           fi
           brew uninstall --cask --zap --force "$CASK_TOKEN"
-          "$CASK_VERIFY" --cleanup-fixtures verify-zap
+          mise run cask:verify -- --cleanup-fixtures verify-zap
       - name: Uninstall
         if: always()
         run: |
