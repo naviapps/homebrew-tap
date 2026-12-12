@@ -371,7 +371,6 @@ fn signed_image_rejects_changed_bytes_and_invalid_metadata() {
     );
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn verified_bundle_provides_the_public_key_for_the_image() {
     // The first RFC 8032 test vector's public key deliberately mismatches.
@@ -420,9 +419,9 @@ fn verified_bundle_provides_the_public_key_for_the_image() {
             result
         };
         let result = verify_using(SigningBundle::App(&bundle));
-        let fields = crate::command::plist_strings(&plist).unwrap();
+        let metadata = Metadata::read(&plist).unwrap();
         fs::remove_file(&plist).unwrap();
-        let from_snapshot = verify_using(SigningBundle::Fields(&fields));
+        let from_snapshot = verify_using(SigningBundle::Metadata(&metadata));
         assert_eq!(result.as_ref().err(), from_snapshot.as_ref().err());
         if candidate == PUBLIC_KEY {
             assert!(result.is_ok());

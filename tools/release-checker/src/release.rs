@@ -3,9 +3,9 @@ use ed25519_dalek::{Signature, StreamVerifier, VerifyingKey};
 use roxmltree::{Document, Node};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, fmt::Write, fs::File, io::Read, path::Path};
+use std::{fmt::Write, fs::File, io::Read, path::Path};
 
-use crate::command;
+use crate::bundle::Metadata;
 
 pub(crate) const DMG: &str = "Kiseki.dmg";
 pub(crate) const APPCAST: &str = "appcast.xml";
@@ -39,7 +39,7 @@ struct Enclosure {
 
 pub(crate) enum SigningBundle<'a> {
     App(&'a Path),
-    Fields(&'a HashMap<String, String>),
+    Metadata(&'a Metadata),
 }
 
 pub(crate) enum Proof<'a> {
@@ -304,14 +304,14 @@ pub(crate) fn verify<'a>(
             let enclosure =
                 enclosure.ok_or("Sparkle signature verification requires an appcast")?;
             let loaded;
-            let fields = match bundle {
+            let metadata = match bundle {
                 SigningBundle::App(path) => {
-                    loaded = command::plist_strings(&path.join("Contents/Info.plist"))?;
+                    loaded = Metadata::read(&path.join("Contents/Info.plist"))?;
                     &loaded
                 }
-                SigningBundle::Fields(fields) => fields,
+                SigningBundle::Metadata(metadata) => metadata,
             };
-            let key = command::verify_bundle(fields, version, &enclosure.build)?;
+            let key = metadata.sparkle_key(version, &enclosure.build)?;
             verify_signed_dmg(dmg, digest, key, &enclosure).map_err(|error| {
                 format!("Sparkle update signature verification failed: {error}")
             })?;

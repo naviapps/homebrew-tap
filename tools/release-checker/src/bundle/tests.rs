@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(target_os = "macos")]
+use crate::command;
 use crate::{CASK_INFO_FILE, read_cask};
 use serde_json::json;
 use std::{fs, path::PathBuf};
@@ -56,7 +58,7 @@ impl Fixture {
     ) -> Result<String, String> {
         let info = read_cask(&self.root.path().join(CASK_INFO_FILE))?;
         let cask = VersionedCask::read(&info)?;
-        verify(self.root.path(), &cask, inspect).map(|_| cask.version.to_owned())
+        verify_installed(self.root.path(), &cask, inspect).map(|_| cask.version.to_owned())
     }
 
     fn reject_before_lipo(&self, diagnostic: &str) {
@@ -161,12 +163,15 @@ fn wrong_or_untyped_plist_metadata_fails_before_lipo() {
         fixture.write_plist(&METADATA.replace(original, revised));
         fixture.reject_before_lipo(error);
     }
-    for invalid in [
-        "<plist",
-        "<plist><array><string>Kiseki</string></array></plist>",
+    for (invalid, error) in [
+        ("<plist", "Invalid bundle metadata"),
+        (
+            "<plist><array><string>Kiseki</string></array></plist>",
+            "property-list dictionary",
+        ),
     ] {
         fixture.write_plist(invalid);
-        fixture.reject_before_lipo("bundle identifier");
+        fixture.reject_before_lipo(error);
     }
 }
 
@@ -209,6 +214,7 @@ fn requires_a_binary_with_both_named_slices() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn native_lipo_checks_synthetic_objects_in_the_installed_bundle() {
     use std::process::Command;
 
@@ -248,4 +254,67 @@ fn native_lipo_checks_synthetic_objects_in_the_installed_bundle() {
             .success()
     );
     assert_eq!(fixture.verify(command::architectures).unwrap(), "1.2.3");
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn signed_bundle_checks_exact_string_types_in_xml_and_binary_plists() {
+    let root = tempfile::tempdir().unwrap();
+    let bundle = root.path().join("Kiseki 日本語.app");
+    std::fs::create_dir_all(bundle.join("Contents")).unwrap();
+    let info = bundle.join("Contents/Info.plist");
+    let valid = r#"<key>CFBundleShortVersionString</key><string>1.2.3</string>
+<key>CFBundleVersion</key><string>42</string>
+<key>Metadata</key><dict><key>SUPublicEDKey</key><string>nested-key</string></dict>
+<key>SUPublicEDKey</key><string>fixture&amp;key</string>"#;
+    let contents = |body: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{body}</dict></plist>"#
+        )
+    };
+    let verify = || {
+        Metadata::read(&info)?
+            .sparkle_key("1.2.3", "42")
+            .map(str::to_owned)
+    };
+    std::fs::write(&info, contents(valid)).unwrap();
+    assert_eq!(verify(), Ok("fixture&key".into()));
+    let status = std::process::Command::new("/usr/bin/plutil")
+        .args(["-convert", "binary1", "--"])
+        .arg(&info)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(verify(), Ok("fixture&key".into()));
+
+    for (from, to, error) in [
+        (
+            "<string>42</string>",
+            "<integer>42</integer>",
+            "bundle build must match",
+        ),
+        (
+            "<string>1.2.3</string>",
+            "<string>1.2.4</string>",
+            "marketing version must match",
+        ),
+        (
+            "<string>fixture&amp;key</string>",
+            "<integer>1</integer>",
+            "provide a Sparkle public key",
+        ),
+        (
+            "<string>fixture&amp;key</string>",
+            "<string> \n </string>",
+            "provide a Sparkle public key",
+        ),
+        (
+            "<key>SUPublicEDKey</key><string>fixture&amp;key</string>",
+            "",
+            "provide a Sparkle public key",
+        ),
+    ] {
+        std::fs::write(&info, contents(&valid.replace(from, to))).unwrap();
+        assert!(verify().unwrap_err().contains(error));
+    }
 }

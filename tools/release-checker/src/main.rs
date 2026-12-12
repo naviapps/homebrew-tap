@@ -8,9 +8,9 @@ use std::{
     process::ExitCode,
 };
 
+mod bundle;
 mod cleanup;
 mod command;
-mod installed;
 mod release;
 
 const CASK_INFO_FILE: &str = "kiseki-cask.json";
@@ -165,7 +165,8 @@ fn verify_installed(runner_temp: Option<&Path>, dmg: Option<&Path>) -> Result<()
     let diagnose = |error| format!("Installed bundle verification failed: {error}");
     let info = read_cask(&root.join(CASK_INFO_FILE)).map_err(diagnose)?;
     let cask = release::VersionedCask::read(&info).map_err(diagnose)?;
-    let fields = installed::verify(root, &cask, command::architectures).map_err(diagnose)?;
+    let metadata =
+        bundle::verify_installed(root, &cask, command::architectures).map_err(diagnose)?;
     println!(
         "Verified installed Kiseki {} metadata and universal executable.",
         cask.version
@@ -173,7 +174,7 @@ fn verify_installed(runner_temp: Option<&Path>, dmg: Option<&Path>) -> Result<()
     if let Some(dmg) = dmg {
         verify_release(
             cask,
-            release::Proof::Signature(dmg, release::SigningBundle::Fields(&fields)),
+            release::Proof::Signature(dmg, release::SigningBundle::Metadata(&metadata)),
         )?;
     }
     Ok(())
