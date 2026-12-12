@@ -1,7 +1,7 @@
 use super::*;
 #[cfg(target_os = "macos")]
 use crate::command;
-use crate::{CASK_INFO_FILE, read_cask};
+use crate::read_cask;
 use serde_json::json;
 use std::{fs, path::PathBuf};
 
@@ -27,7 +27,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let contents = root.path().join(CONTENTS);
+        let contents = root.path().join("Kiseki.app/Contents");
         fs::create_dir_all(contents.join("MacOS")).unwrap();
         fs::write(contents.join("MacOS").join(EXECUTABLE), b"binary fixture").unwrap();
         let fixture = Self { root, contents };
@@ -45,7 +45,7 @@ impl Fixture {
     }
 
     fn write_cask(&self, info: serde_json::Value) {
-        fs::write(self.root.path().join(CASK_INFO_FILE), info.to_string()).unwrap();
+        fs::write(self.root.path().join("cask.json"), info.to_string()).unwrap();
     }
 
     fn write_plist(&self, metadata: &str) {
@@ -56,9 +56,10 @@ impl Fixture {
         &self,
         inspect: impl FnOnce(&Path) -> Result<String, String>,
     ) -> Result<String, String> {
-        let info = read_cask(&self.root.path().join(CASK_INFO_FILE))?;
+        let info = read_cask(&self.root.path().join("cask.json"))?;
         let cask = VersionedCask::read(&info)?;
-        verify_installed(self.root.path(), &cask, inspect).map(|_| cask.version.to_owned())
+        verify(&self.root.path().join("Kiseki.app"), &cask, inspect)
+            .map(|_| cask.version.to_owned())
     }
 
     fn reject_before_lipo(&self, diagnostic: &str) {
@@ -272,11 +273,7 @@ fn signed_bundle_checks_exact_string_types_in_xml_and_binary_plists() {
             r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{body}</dict></plist>"#
         )
     };
-    let verify = || {
-        Metadata::read(&info)?
-            .sparkle_key("1.2.3", "42")
-            .map(str::to_owned)
-    };
+    let verify = || Metadata::read(&info)?.sparkle_key("42").map(str::to_owned);
     std::fs::write(&info, contents(valid)).unwrap();
     assert_eq!(verify(), Ok("fixture&key".into()));
     let status = std::process::Command::new("/usr/bin/plutil")
@@ -292,11 +289,6 @@ fn signed_bundle_checks_exact_string_types_in_xml_and_binary_plists() {
             "<string>42</string>",
             "<integer>42</integer>",
             "bundle build must match",
-        ),
-        (
-            "<string>1.2.3</string>",
-            "<string>1.2.4</string>",
-            "marketing version must match",
         ),
         (
             "<string>fixture&amp;key</string>",

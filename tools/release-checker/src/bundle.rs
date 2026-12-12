@@ -4,13 +4,12 @@ use crate::release::{VersionedCask, decimal};
 
 const UPDATE_FEED: &str = "https://github.com/naviapps/kiseki/releases/latest/download/appcast.xml";
 const INVALID_MINIMUM: &str = "Expected a macOS version with one to three numeric components";
-const CONTENTS: &str = "kiseki-apps/Kiseki.app/Contents";
 const EXECUTABLE: &str = "Kiseki";
 
 pub(crate) struct Metadata(plist::Dictionary);
 
 impl Metadata {
-    pub(crate) fn read(path: &Path) -> Result<Self, String> {
+    fn read(path: &Path) -> Result<Self, String> {
         let file = File::open(path)
             .map_err(|error| format!("Could not read {}: {error}", path.display()))?;
         let value = plist::Value::from_reader(BufReader::new(file))
@@ -25,16 +24,11 @@ impl Metadata {
         self.0.get(name).and_then(plist::Value::as_string)
     }
 
-    pub(crate) fn sparkle_key(&self, version: &str, build: &str) -> Result<&str, String> {
+    pub(crate) fn sparkle_key(&self, build: &str) -> Result<&str, String> {
         let key = self
             .string("SUPublicEDKey")
             .filter(|text| !text.trim().is_empty())
             .ok_or("The signed bundle must provide a Sparkle public key in SUPublicEDKey")?;
-        if self.string("CFBundleShortVersionString") != Some(version) {
-            return Err(format!(
-                "Signed bundle marketing version must match cask version {version}"
-            ));
-        }
         if self.string("CFBundleVersion") != Some(build) {
             return Err(format!(
                 "Signed bundle build must match appcast build {build}"
@@ -62,8 +56,8 @@ fn macos_version(value: Option<&str>) -> Result<[u32; 3], String> {
     Ok(normalized)
 }
 
-pub(crate) fn verify_installed(
-    root: &Path,
+pub(crate) fn verify(
+    app: &Path,
     cask: &VersionedCask<'_>,
     inspect_binary: impl FnOnce(&Path) -> Result<String, String>,
 ) -> Result<Metadata, String> {
@@ -75,7 +69,7 @@ pub(crate) fn verify_installed(
         return Err("Expected one minimum macOS version in the cask".into());
     };
 
-    let contents = root.join(CONTENTS);
+    let contents = app.join("Contents");
     let metadata = Metadata::read(&contents.join("Info.plist"))?;
     let string = |key| metadata.string(key);
     if string("CFBundleIdentifier") != Some("com.naviapps.Kiseki") {

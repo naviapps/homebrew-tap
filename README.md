@@ -95,7 +95,7 @@ For an edited cask, the pull request workflow audits the proposed checkout.
   cmp ./Casks/kiseki.rb "$tap_dir/Casks/kiseki.rb" || exit
   cask_info=$(brew info --json=v2 --cask "$cask") || exit
   printf '%s\n' "$cask_info" |
-    mise run cask:verify -- --cask-info /dev/stdin --verify-appcast
+    mise run cask:verify -- --cask-info /dev/stdin
 )
 ```
 
@@ -110,16 +110,12 @@ HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_DEVELOPER=1 \
 
 Use the printed cache path as the `--dmg` argument.
 
-`cask:verify` runs the pinned Rust verifier. It retrieves the checksums and appcast
-over HTTPS, including redirects, and enforces response size and time limits.
-`--verify-appcast` checks the same tag's Sparkle feed against the release manifest
-and verifies that its update points to the Cask's versioned DMG. With `--dmg`, it
-also compares the downloaded file size with the update enclosure. Omit both
-options to check the cask's release URL and published checksum alone.
-With `--dmg`, add `--sparkle-bundle /path/to/Kiseki.app` to match the appcast
-version and build to the bundle before verifying the update signature. Use an
-app from the same release whose code signature has been verified. The Rust verifier
-checks the Ed25519 signature against the original DMG bytes.
+`cask:verify` checks the published checksums and Sparkle feed for the cask's
+versioned DMG. It retrieves metadata over HTTPS with response size and time
+limits. `--dmg` checks the local file's checksum and length. With `--dmg`, add
+`--sparkle-bundle /path/to/Kiseki.app` to verify the bundle metadata, architectures
+and Sparkle signature over the DMG. Use the app from that release after verifying
+its code signature.
 Inspect `brew generate-zap naviapps/tap/kiseki` suggestions against the app's actual storage
 before changing cleanup paths: name matches can include QA apps, tests and CI
 workers. Keep paths specific to the production bundle ID; do not use bundle-prefix

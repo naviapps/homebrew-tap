@@ -19,6 +19,7 @@ fn cask_info() -> Value {
             "version": VERSION,
             "sha256": DIGEST,
             "url": URL,
+            "depends_on": {"macos": {">=": ["26"]}},
         }]
     })
 }
@@ -68,10 +69,10 @@ fn no_download(_: &str, _: &str, _: usize) -> Result<Vec<u8>, String> {
 
 fn verify<'a>(
     info: &'a Value,
-    proof: Proof<'_>,
+    image: Option<LocalImage<'_>>,
     download: impl FnMut(&str, &str, usize) -> Result<Vec<u8>, String>,
 ) -> Result<&'a str, String> {
-    super::verify(VersionedCask::read(info)?, proof, download)
+    super::verify(VersionedCask::read(info)?, image, download)
 }
 
 fn check_error<T>(result: Result<T, String>, expected: &str) {
@@ -111,7 +112,7 @@ fn unbound_and_ambiguous_casks_fail_before_downloading() {
     ] {
         let mut info = cask_info();
         info["casks"][0][key] = json!(value);
-        check_error(verify(&info, Proof::Manifest(None), no_download), expected);
+        check_error(verify(&info, None, no_download), expected);
     }
     for info in [
         json!(null),
@@ -120,43 +121,34 @@ fn unbound_and_ambiguous_casks_fail_before_downloading() {
         json!({"casks":["kiseki"]}),
         json!({"casks":[cask_info()["casks"][0], cask_info()["casks"][0]]}),
     ] {
-        check_error(
-            verify(&info, Proof::Manifest(None), no_download),
-            "one Homebrew cask",
-        );
+        check_error(verify(&info, None, no_download), "one Homebrew cask");
     }
 }
 
 #[test]
-fn manifest_only_and_appcast_modes_download_the_exact_assets() {
+fn verifies_the_versioned_appcast_without_a_local_image() {
     let info = cask_info();
-    for (proof, expected) in [
-        (Proof::Manifest(None), [MANIFEST].as_slice()),
-        (Proof::Appcast(None), &[MANIFEST, APPCAST]),
-    ] {
-        let feed = feed().into_bytes();
-        let mut calls = Vec::new();
-        let actual = verify(&info, proof, fetch(&mut calls, manifest(Some(&feed)), feed)).unwrap();
-        assert_eq!(actual, DIGEST);
-        assert_eq!(calls, expected);
-    }
+    let feed = feed().into_bytes();
+    let mut calls = Vec::new();
+    let actual = verify(&info, None, fetch(&mut calls, manifest(Some(&feed)), feed)).unwrap();
+    assert_eq!(actual, DIGEST);
+    assert_eq!(calls, [MANIFEST, APPCAST]);
 }
 
 #[test]
-fn manifest_requires_one_well_formed_entry_per_selected_asset() {
+fn manifest_requires_one_well_formed_entry_per_release_asset() {
     let valid = manifest(Some(feed().as_bytes()));
     let dmg_only = manifest(None);
-    for (contents, require_appcast, expected) in [
-        (Vec::new(), false, "exactly one Kiseki.dmg entry"),
-        (dmg_only.repeat(2), false, "exactly one Kiseki.dmg entry"),
-        (dmg_only.clone(), true, "exactly one appcast.xml entry"),
+    for (contents, expected) in [
+        (Vec::new(), "exactly one Kiseki.dmg entry"),
+        (dmg_only.repeat(2), "exactly one Kiseki.dmg entry"),
+        (dmg_only.clone(), "exactly one appcast.xml entry"),
         (
             dmg_only
                 .iter()
                 .copied()
                 .chain(valid[dmg_only.len()..].repeat(2))
                 .collect(),
-            true,
             "exactly one appcast.xml entry",
         ),
         (
@@ -165,31 +157,23 @@ fn manifest_requires_one_well_formed_entry_per_selected_asset() {
                 .copied()
                 .chain(b"invalid unrelated".iter().copied())
                 .collect(),
-            false,
             "Malformed published SHA256SUMS",
         ),
         (
             dmg_only.iter().copied().chain([0xff]).collect(),
-            false,
             "Malformed published SHA256SUMS",
         ),
         (
-            format!("{}  Kiseki.dmg\n", "a".repeat(64)).into_bytes(),
-            false,
+            String::from_utf8(valid.clone())
+                .unwrap()
+                .replacen(DIGEST, &"a".repeat(64), 1)
+                .into_bytes(),
             "Cask checksum differs",
         ),
     ] {
         let mut calls = Vec::new();
         check_error(
-            verify(
-                &cask_info(),
-                if require_appcast {
-                    Proof::Appcast(None)
-                } else {
-                    Proof::Manifest(None)
-                },
-                fetch(&mut calls, contents, Vec::new()),
-            ),
+            verify(&cask_info(), None, fetch(&mut calls, contents, Vec::new())),
             expected,
         );
         assert_eq!(calls, [MANIFEST]);
@@ -198,18 +182,14 @@ fn manifest_requires_one_well_formed_entry_per_selected_asset() {
         format!("{DIGEST}\tKiseki.dmg\n"),
         format!("{}  Kiseki.dmg\n", DIGEST.to_ascii_uppercase()),
     ] {
-        assert!(manifest_digests(invalid.as_bytes(), false).is_err());
+        assert!(manifest_digests(invalid.as_bytes()).is_err());
     }
 }
 
 fn reject_appcast(manifest: Vec<u8>, xml: Vec<u8>, expected: &str) {
     let mut calls = Vec::new();
     check_error(
-        verify(
-            &cask_info(),
-            Proof::Appcast(None),
-            fetch(&mut calls, manifest, xml),
-        ),
+        verify(&cask_info(), None, fetch(&mut calls, manifest, xml)),
         expected,
     );
     assert_eq!(calls, [MANIFEST, APPCAST]);
@@ -378,7 +358,8 @@ fn verified_bundle_provides_the_public_key_for_the_image() {
     let root = tempfile::tempdir().unwrap();
     let dmg = root.path().join("Kiseki 日本語.dmg");
     let bundle = root.path().join("Kiseki 日本語.app");
-    fs::create_dir_all(bundle.join("Contents")).unwrap();
+    fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
+    fs::write(bundle.join("Contents/MacOS/Kiseki"), b"fixture").unwrap();
     fs::write(&dmg, b"r").unwrap();
     let digest = hex_digest(&Sha256::digest(b"r"));
     let mut info = cask_info();
@@ -397,32 +378,35 @@ fn verified_bundle_provides_the_public_key_for_the_image() {
             &plist,
             format!(
                 r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.naviapps.Kiseki</string>
 <key>CFBundleShortVersionString</key><string>{VERSION}</string>
+<key>CFBundleExecutable</key><string>Kiseki</string>
 <key>CFBundleVersion</key><string>42</string>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>SUFeedURL</key><string>https://github.com/naviapps/kiseki/releases/latest/download/appcast.xml</string>
 <key>SUPublicEDKey</key><string>{candidate}</string>
 </dict></plist>"#
             ),
         )
         .unwrap();
-        let verify_using = |bundle| {
-            let mut calls = Vec::new();
-            let result = verify(
-                &info,
-                Proof::Signature(&dmg, bundle),
-                fetch(
-                    &mut calls,
-                    manifest.as_bytes().to_vec(),
-                    xml.as_bytes().to_vec(),
-                ),
-            );
-            assert_eq!(calls, [MANIFEST, APPCAST]);
-            result
-        };
-        let result = verify_using(SigningBundle::App(&bundle));
-        let metadata = Metadata::read(&plist).unwrap();
+        let cask = VersionedCask::read(&info).unwrap();
+        let metadata =
+            crate::bundle::verify(&bundle, &cask, |_| Ok("arm64 x86_64".into())).unwrap();
         fs::remove_file(&plist).unwrap();
-        let from_snapshot = verify_using(SigningBundle::Metadata(&metadata));
-        assert_eq!(result.as_ref().err(), from_snapshot.as_ref().err());
+        let mut calls = Vec::new();
+        let result = verify(
+            &info,
+            Some(LocalImage {
+                path: &dmg,
+                bundle: Some(&metadata),
+            }),
+            fetch(
+                &mut calls,
+                manifest.as_bytes().to_vec(),
+                xml.as_bytes().to_vec(),
+            ),
+        );
+        assert_eq!(calls, [MANIFEST, APPCAST]);
         if candidate == PUBLIC_KEY {
             assert!(result.is_ok());
         } else {
@@ -436,7 +420,7 @@ fn local_dmg_and_optional_signature_use_the_verified_release() {
     let root = tempfile::tempdir().unwrap();
     let dmg = root.path().join("Kiseki 日本語.dmg");
     fs::write(&dmg, IMAGE).unwrap();
-    check_image(&dmg, DIGEST, Some(IMAGE.len() as u64), |_| {}).unwrap();
+    check_image(&dmg, DIGEST, IMAGE.len() as u64, |_| {}).unwrap();
     let info = cask_info();
     let feed = feed();
 
@@ -445,7 +429,10 @@ fn local_dmg_and_optional_signature_use_the_verified_release() {
     check_error(
         verify(
             &info,
-            Proof::Appcast(Some(&dmg)),
+            Some(LocalImage {
+                path: &dmg,
+                bundle: None,
+            }),
             fetch(
                 &mut calls,
                 manifest(Some(wrong_size.as_bytes())),
@@ -459,12 +446,19 @@ fn local_dmg_and_optional_signature_use_the_verified_release() {
     check_error(
         verify(
             &info,
-            Proof::Manifest(Some(&dmg)),
-            fetch(&mut calls, manifest(None), Vec::new()),
+            Some(LocalImage {
+                path: &dmg,
+                bundle: None,
+            }),
+            fetch(
+                &mut calls,
+                manifest(Some(feed.as_bytes())),
+                feed.into_bytes(),
+            ),
         ),
         "Local DMG checksum differs",
     );
-    assert_eq!(calls, [MANIFEST]);
+    assert_eq!(calls, [MANIFEST, APPCAST]);
 }
 
 #[test]
@@ -475,7 +469,7 @@ fn image_proof_hashes_every_chunk_and_bounds_the_signature_input() {
     fs::write(&dmg, &bytes).unwrap();
     let digest = hex_digest(&Sha256::digest(&bytes));
     let mut signed_bytes = Vec::new();
-    check_image(&dmg, &digest, Some(bytes.len() as u64), |chunk| {
+    check_image(&dmg, &digest, bytes.len() as u64, |chunk| {
         signed_bytes.extend_from_slice(chunk)
     })
     .unwrap();
@@ -486,7 +480,7 @@ fn image_proof_hashes_every_chunk_and_bounds_the_signature_input() {
         (DIGEST, "checksum differs"),
     ] {
         let mut prefix = Vec::new();
-        let result = check_image(&dmg, digest, Some(64 * 1024), |chunk| {
+        let result = check_image(&dmg, digest, 64 * 1024, |chunk| {
             prefix.extend_from_slice(chunk);
         });
         assert!(result.unwrap_err().contains(error));

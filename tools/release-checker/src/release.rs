@@ -37,25 +37,9 @@ struct Enclosure {
     build: String,
 }
 
-pub(crate) enum SigningBundle<'a> {
-    App(&'a Path),
-    Metadata(&'a Metadata),
-}
-
-pub(crate) enum Proof<'a> {
-    Manifest(Option<&'a Path>),
-    Appcast(Option<&'a Path>),
-    Signature(&'a Path, SigningBundle<'a>),
-}
-
-impl Proof<'_> {
-    pub(crate) fn includes_appcast(&self) -> bool {
-        !matches!(self, Self::Manifest(_))
-    }
-
-    pub(crate) fn includes_dmg(&self) -> bool {
-        !matches!(self, Self::Manifest(None) | Self::Appcast(None))
-    }
+pub(crate) struct LocalImage<'a> {
+    pub(crate) path: &'a Path,
+    pub(crate) bundle: Option<&'a Metadata>,
 }
 
 pub(crate) fn decimal(text: &str) -> bool {
@@ -90,10 +74,7 @@ pub(crate) fn cask_entry(info: &Value) -> Result<&Value, String> {
     Ok(entry)
 }
 
-fn manifest_digests(
-    contents: &[u8],
-    include_appcast: bool,
-) -> Result<(&str, Option<&str>), String> {
+fn manifest_digests(contents: &[u8]) -> Result<(&str, &str), String> {
     let malformed = "Malformed published SHA256SUMS entry";
     let contents = str::from_utf8(contents).map_err(|_| malformed)?;
     let mut dmg = ("", 0);
@@ -105,7 +86,7 @@ fn manifest_digests(
         }
         let record = match name {
             DMG => &mut dmg,
-            APPCAST if include_appcast => &mut appcast,
+            APPCAST => &mut appcast,
             _ => continue,
         };
         record.0 = digest;
@@ -116,9 +97,7 @@ fn manifest_digests(
             .then_some(digest)
             .ok_or_else(|| format!("Published SHA256SUMS must contain exactly one {name} entry"))
     };
-    let dmg = one(dmg, DMG)?;
-    let appcast = include_appcast.then(|| one(appcast, APPCAST)).transpose()?;
-    Ok((dmg, appcast))
+    Ok((one(dmg, DMG)?, one(appcast, APPCAST)?))
 }
 
 fn plain(node: Node<'_, '_>, name: &str) -> bool {
@@ -205,7 +184,7 @@ fn hex_digest(digest: &[u8]) -> String {
 fn check_image(
     dmg: &Path,
     digest: &str,
-    length: Option<u64>,
+    length: u64,
     mut signed_chunk: impl FnMut(&[u8]),
 ) -> Result<(), String> {
     let (actual, size) = File::open(dmg)
@@ -221,7 +200,7 @@ fn check_image(
                 let chunk = &buffer[..count];
                 hasher.update(chunk);
                 size += count as u64;
-                if length.is_some_and(|expected| size <= expected) {
+                if size <= length {
                     signed_chunk(chunk);
                 }
             }
@@ -230,7 +209,7 @@ fn check_image(
     if hex_digest(&actual) != digest {
         return Err("Local DMG checksum differs from published SHA256SUMS".into());
     }
-    if length.is_some_and(|expected| size != expected) {
+    if size != length {
         return Err("Local DMG length differs from the published appcast enclosure".into());
     }
     Ok(())
@@ -262,7 +241,7 @@ fn verify_signed_dmg(
         .and_then(|bytes| Signature::from_slice(&bytes).ok())
         .ok_or("The appcast does not contain a valid Ed25519 signature")?;
     let mut verifier = strict_verifier(&key, &signature);
-    check_image(dmg, digest, Some(enclosure.length), |chunk| {
+    check_image(dmg, digest, enclosure.length, |chunk| {
         if let Some(verifier) = &mut verifier {
             verifier.update(chunk);
         }
@@ -274,7 +253,7 @@ fn verify_signed_dmg(
 
 pub(crate) fn verify<'a>(
     VersionedCask { entry, version }: VersionedCask<'a>,
-    proof: Proof<'_>,
+    image: Option<LocalImage<'_>>,
     mut download: impl FnMut(&str, &str, usize) -> Result<Vec<u8>, String>,
 ) -> Result<&'a str, String> {
     let release = format!("{RELEASES}/v{version}");
@@ -287,44 +266,24 @@ pub(crate) fn verify<'a>(
         .filter(|text| lowercase_sha256(text))
         .ok_or("Cask must declare a lowercase SHA-256 digest")?;
     let manifest = download(&release, MANIFEST, MAXIMUM_MANIFEST_BYTES)?;
-    let (digest, appcast_digest) = manifest_digests(&manifest, proof.includes_appcast())?;
+    let (digest, appcast_digest) = manifest_digests(&manifest)?;
     if digest != expected_digest {
         return Err("Cask checksum differs from published SHA256SUMS".into());
     }
-    let mut enclosure = None;
-    if let Some(expected) = appcast_digest {
-        let contents = download(&release, APPCAST, MAXIMUM_APPCAST_BYTES)?;
-        if hex_digest(&Sha256::digest(&contents)) != expected {
-            return Err("Published appcast.xml checksum differs from SHA256SUMS".into());
-        }
-        enclosure = Some(appcast_enclosure(&contents, version, &url)?);
+    let contents = download(&release, APPCAST, MAXIMUM_APPCAST_BYTES)?;
+    if hex_digest(&Sha256::digest(&contents)) != appcast_digest {
+        return Err("Published appcast.xml checksum differs from SHA256SUMS".into());
     }
-    match proof {
-        Proof::Signature(dmg, bundle) => {
-            let enclosure =
-                enclosure.ok_or("Sparkle signature verification requires an appcast")?;
-            let loaded;
-            let metadata = match bundle {
-                SigningBundle::App(path) => {
-                    loaded = Metadata::read(&path.join("Contents/Info.plist"))?;
-                    &loaded
-                }
-                SigningBundle::Metadata(metadata) => metadata,
-            };
-            let key = metadata.sparkle_key(version, &enclosure.build)?;
-            verify_signed_dmg(dmg, digest, key, &enclosure).map_err(|error| {
+    let enclosure = appcast_enclosure(&contents, version, &url)?;
+    if let Some(image) = image {
+        if let Some(bundle) = image.bundle {
+            let key = bundle.sparkle_key(&enclosure.build)?;
+            verify_signed_dmg(image.path, digest, key, &enclosure).map_err(|error| {
                 format!("Sparkle update signature verification failed: {error}")
             })?;
+        } else {
+            check_image(image.path, digest, enclosure.length, |_| {})?;
         }
-        Proof::Manifest(Some(dmg)) | Proof::Appcast(Some(dmg)) => {
-            check_image(
-                dmg,
-                digest,
-                enclosure.map(|enclosure| enclosure.length),
-                |_| {},
-            )?;
-        }
-        Proof::Manifest(None) | Proof::Appcast(None) => {}
     }
     Ok(expected_digest)
 }

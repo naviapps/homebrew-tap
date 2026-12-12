@@ -7,8 +7,9 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use crate::{CASK_INFO_FILE, read_cask, release::cask_entry};
+use crate::{read_cask, release::cask_entry};
 
+const CASK_INFO_FILE: &str = "kiseki-cask.json";
 const FIXTURE_CONTENTS: &[u8] = b"Homebrew cleanup fixture\n";
 const PRODUCTION_PATHS: [&str; 6] = [
     "Application Support/com.naviapps.Kiseki",
