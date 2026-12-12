@@ -38,11 +38,10 @@ jobs:
           if brew command trust >/dev/null 2>&1; then
             brew trust --cask "$CASK_TOKEN"
           fi
-      - name: Record the cask and audit the disk image
-        run: |
-          brew info --json=v2 --cask "$CASK_TOKEN" > "${RUNNER_TEMP}/kiseki-cask.json"
-          brew audit --strict --online --skip-style --cask "$CASK_TOKEN"
+      - name: Audit the disk image
+        run: brew audit --strict --online --skip-style --cask "$CASK_TOKEN"
       - name: Verify the disk image and isolated installation
+        shell: bash
         run: |
           dmg_path="$(brew --cache --cask "$CASK_TOKEN")"
           xcrun stapler validate "$dmg_path"
@@ -53,10 +52,10 @@ jobs:
           brew install --cask --require-sha --appdir="$app_dir" "$CASK_TOKEN"
           codesign --verify --deep --strict --verbose=2 "$app_bundle"
           spctl --assess --type execute --verbose=2 "$app_bundle"
-          mise run cask:verify -- --cask-info "${RUNNER_TEMP}/kiseki-cask.json" \
-            --dmg "$dmg_path" --sparkle-bundle "$app_bundle"
-      - name: Seed cleanup fixtures
-        run: mise run cask:verify -- --cleanup-fixtures seed
+          cask_info="$(brew info --json=v2 --cask "$CASK_TOKEN")"
+          printf '%s\n' "$cask_info" |
+            mise run cask:verify -- --cask-info /dev/stdin --dmg "$dmg_path" \
+              --sparkle-bundle "$app_bundle" --seed-cleanup-fixtures
       - name: Verify ordinary uninstall preserves data
         run: |
           brew uninstall --cask "$CASK_TOKEN"

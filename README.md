@@ -127,9 +127,10 @@ the cask SHA-256 during installation. The workflow then checks the installed
 bundle's signature and Gatekeeper acceptance. One Rust verification step checks
 the published checksums, appcast and Sparkle signature against the original DMG
 and installed bundle before the cleanup tests.
-On disposable GitHub-hosted runners, it validates the cask's cleanup list before
-seeding fixtures. Ordinary uninstall must preserve all fixtures, and zap must
-remove only the reviewed production paths. It refuses existing or symlinked
+On disposable GitHub-hosted runners, that same verification step checks the
+cleanup list and seeds fixtures once the release checks pass. Ordinary uninstall
+must preserve all fixtures. Zap must remove only the reviewed production paths.
+The verifier refuses existing or symlinked
 fixture destinations and never launches Kiseki. Do not run zap against an existing
 installation as a packaging test.
 This repository contains packaging metadata only. Its MIT license does not apply

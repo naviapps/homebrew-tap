@@ -16,6 +16,7 @@ fn help_and_missing_or_malformed_options_use_the_cli_contract() {
         "--dmg",
         "--sparkle-bundle",
         "--cleanup-fixtures",
+        "--seed-cleanup-fixtures",
     ] {
         assert!(stdout.contains(expected));
     }
@@ -36,7 +37,11 @@ fn help_and_missing_or_malformed_options_use_the_cli_contract() {
             "--cleanup-fixtures requires one stage",
         ),
         (
-            vec!["--cleanup-fixtures", "seed", "verify-zap"],
+            vec!["--cleanup-fixtures", "verify-uninstall", "verify-zap"],
+            "--cleanup-fixtures requires one stage",
+        ),
+        (
+            vec!["--cleanup-fixtures", "seed"],
             "--cleanup-fixtures requires one stage",
         ),
     ] {
@@ -51,9 +56,17 @@ fn cleanup_seed_checks_the_runner_before_writing_to_home_or_temp() {
     let directory = tempfile::tempdir().unwrap();
     let home = directory.path().join("home");
     let runner = directory.path().join("runner");
+    let cask = directory.path().join("cask.json");
     fs::create_dir(&runner).unwrap();
+    fs::write(
+        &cask,
+        r#"{"casks":[{"full_token":"naviapps/tap/kiseki","version":"1.0.0"}]}"#,
+    )
+    .unwrap();
     let result = verifier()
-        .args(["--cleanup-fixtures", "seed"])
+        .arg("--cask-info")
+        .arg(cask)
+        .arg("--seed-cleanup-fixtures")
         .env("HOME", &home)
         .env("RUNNER_TEMP", &runner)
         .env("RUNNER_ENVIRONMENT", "self-hosted")
@@ -69,18 +82,34 @@ fn cleanup_seed_checks_the_runner_before_writing_to_home_or_temp() {
 }
 
 #[test]
-fn invalid_cask_fails_before_network() {
+fn invalid_release_input_leaves_cleanup_fixtures_unwritten() {
     let root = tempfile::tempdir().unwrap();
     let cask_info = root.path().join("cask.json");
-    fs::write(&cask_info, b"{}").unwrap();
-    let result = verifier()
-        .arg("--cask-info")
-        .arg(&cask_info)
-        .output()
-        .unwrap();
-    assert_eq!(result.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8(result.stderr).unwrap().trim(),
-        "Expected one Homebrew cask in brew info JSON",
-    );
+    let home = root.path().join("home");
+    for (info, error) in [
+        ("{}", "Expected one Homebrew cask in brew info JSON"),
+        (
+            r#"{"casks":[{"full_token":"example/tap/kiseki","version":"1.0.0"}]}"#,
+            "Expected the naviapps/tap/kiseki cask",
+        ),
+        (
+            r#"{"casks":[{"full_token":"naviapps/tap/kiseki","version":"1.0.0","artifacts":[]}]}"#,
+            "Expected one explicit cask cleanup list",
+        ),
+    ] {
+        fs::write(&cask_info, info).unwrap();
+        let result = verifier()
+            .arg("--cask-info")
+            .arg(&cask_info)
+            .arg("--seed-cleanup-fixtures")
+            .env("HOME", &home)
+            .env("RUNNER_TEMP", root.path())
+            .env("RUNNER_ENVIRONMENT", "github-hosted")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(String::from_utf8(result.stderr).unwrap().trim(), error);
+        assert!(!home.exists());
+        assert!(!root.path().join("exported-gestures.kiseki").exists());
+    }
 }

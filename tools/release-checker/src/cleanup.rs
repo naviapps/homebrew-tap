@@ -7,9 +7,6 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use crate::{read_cask, release::cask_entry};
-
-const CASK_INFO_FILE: &str = "kiseki-cask.json";
 const FIXTURE_CONTENTS: &[u8] = b"Homebrew cleanup fixture\n";
 const PRODUCTION_PATHS: [&str; 6] = [
     "Application Support/com.naviapps.Kiseki",
@@ -20,9 +17,8 @@ const PRODUCTION_PATHS: [&str; 6] = [
     "Saved Application State/com.naviapps.Kiseki.savedState",
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(crate) enum Stage {
-    Seed,
     VerifyUninstall,
     VerifyZap,
 }
@@ -30,7 +26,6 @@ pub(crate) enum Stage {
 impl Stage {
     pub(crate) fn parse(argument: &OsStr) -> Option<Self> {
         match argument.to_str()? {
-            "seed" => Some(Self::Seed),
             "verify-uninstall" => Some(Self::VerifyUninstall),
             "verify-zap" => Some(Self::VerifyZap),
             _ => None,
@@ -38,7 +33,8 @@ impl Stage {
     }
 }
 
-struct FixturePaths {
+pub(crate) struct FixturePaths {
+    home: PathBuf,
     remove: [PathBuf; PRODUCTION_PATHS.len()],
     keep: Vec<PathBuf>,
 }
@@ -56,11 +52,32 @@ impl FixturePaths {
             })
             .chain(std::iter::once(root.join("exported-gestures.kiseki")))
             .collect();
-        Self { remove, keep }
+        Self {
+            home: home.to_owned(),
+            remove,
+            keep,
+        }
     }
 
-    fn check_cask(&self, info: &Value, home: &Path) -> Result<(), String> {
-        let artifacts = cask_entry(info)?["artifacts"]
+    fn runner() -> Result<Self, String> {
+        let home = env::home_dir().ok_or("Could not resolve the runner's home directory")?;
+        let root = env::var_os("RUNNER_TEMP")
+            .filter(|path| !path.is_empty())
+            .ok_or("RUNNER_TEMP must hold the exported gesture fixture")?;
+        Ok(Self::new(&home, Path::new(&root)))
+    }
+
+    pub(crate) fn for_seed(entry: &Value) -> Result<Self, String> {
+        if env::var_os("RUNNER_ENVIRONMENT").as_deref() != Some(OsStr::new("github-hosted")) {
+            return Err("Requires a disposable runner".into());
+        }
+        let paths = Self::runner()?;
+        paths.check_cask(entry)?;
+        Ok(paths)
+    }
+
+    fn check_cask(&self, entry: &Value) -> Result<(), String> {
+        let artifacts = entry["artifacts"]
             .as_array()
             .ok_or("Expected one explicit cask cleanup list")?;
         let mut zaps = artifacts.iter().filter_map(|artifact| artifact.get("zap"));
@@ -79,7 +96,7 @@ impl FixturePaths {
                 let path = path.as_str().ok_or(trash_error)?;
                 Ok(path
                     .strip_prefix("~/")
-                    .map_or_else(|| PathBuf::from(path), |relative| home.join(relative)))
+                    .map_or_else(|| PathBuf::from(path), |relative| self.home.join(relative)))
             })
             .collect::<Result<Vec<_>, &str>>()?;
         if trash.len() == self.remove.len() && self.remove.iter().all(|path| trash.contains(path)) {
@@ -91,6 +108,45 @@ impl FixturePaths {
 
     fn all(&self) -> impl Iterator<Item = &Path> {
         self.remove.iter().chain(&self.keep).map(PathBuf::as_path)
+    }
+
+    pub(crate) fn seed(self) -> Result<(), String> {
+        // Check every root before creating any fixture.
+        for path in self.all() {
+            match checked_path(path)
+                .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?
+            {
+                CheckedPath::Unsafe => {
+                    return Err(format!("Unexpected cask cleanup path: {}", path.display()));
+                }
+                CheckedPath::Safe(Some(_)) => {
+                    return Err(format!("Refusing to overwrite {}", path.display()));
+                }
+                CheckedPath::Safe(None) => {}
+            }
+        }
+        for path in self.all().map(fixture_file) {
+            let parent = path.parent().ok_or("Expected a fixture parent directory")?;
+            fs::create_dir_all(parent)
+                .and_then(|()| File::options().write(true).create_new(true).open(&path))
+                .and_then(|mut file| file.write_all(FIXTURE_CONTENTS))
+                .map_err(|error| format!("Could not create {}: {error}", path.display()))?;
+        }
+        Ok(())
+    }
+
+    fn verify(&self, stage: Stage) -> Result<(), String> {
+        match stage {
+            Stage::VerifyUninstall => verify_preserved(self.all().map(fixture_file), "Uninstall"),
+            Stage::VerifyZap => {
+                for path in &self.remove {
+                    if present(path)? {
+                        return Err(format!("Zap left {}", path.display()));
+                    }
+                }
+                verify_preserved(self.keep.iter().map(|path| fixture_file(path)), "Zap")
+            }
+        }
     }
 }
 
@@ -139,31 +195,6 @@ fn present(path: &Path) -> Result<bool, String> {
         .map_err(|error| format!("Could not inspect {}: {error}", path.display()))
 }
 
-fn seed(paths: &FixturePaths) -> Result<(), String> {
-    // Check every root before creating any fixture.
-    for path in paths.all() {
-        match checked_path(path)
-            .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?
-        {
-            CheckedPath::Unsafe => {
-                return Err(format!("Unexpected cask cleanup path: {}", path.display()));
-            }
-            CheckedPath::Safe(Some(_)) => {
-                return Err(format!("Refusing to overwrite {}", path.display()));
-            }
-            CheckedPath::Safe(None) => {}
-        }
-    }
-    for path in paths.all().map(fixture_file) {
-        let parent = path.parent().ok_or("Expected a fixture parent directory")?;
-        fs::create_dir_all(parent)
-            .and_then(|()| File::options().write(true).create_new(true).open(&path))
-            .and_then(|mut file| file.write_all(FIXTURE_CONTENTS))
-            .map_err(|error| format!("Could not create {}: {error}", path.display()))?;
-    }
-    Ok(())
-}
-
 fn verify_preserved(paths: impl Iterator<Item = PathBuf>, action: &str) -> Result<(), String> {
     let body = &FIXTURE_CONTENTS[..FIXTURE_CONTENTS.len() - 1];
     // Read one byte beyond the longest supported marker to detect trailing data.
@@ -187,42 +218,8 @@ fn verify_preserved(paths: impl Iterator<Item = PathBuf>, action: &str) -> Resul
     Ok(())
 }
 
-fn execute(
-    stage: Stage,
-    home: &Path,
-    root: &Path,
-    runner_environment: Option<&OsStr>,
-) -> Result<(), String> {
-    if stage == Stage::Seed && runner_environment != Some(OsStr::new("github-hosted")) {
-        return Err("Requires a disposable runner".into());
-    }
-    let paths = FixturePaths::new(home, root);
-    match stage {
-        Stage::Seed => {
-            paths.check_cask(&read_cask(&root.join(CASK_INFO_FILE))?, home)?;
-            seed(&paths)
-        }
-        Stage::VerifyUninstall => verify_preserved(paths.all().map(fixture_file), "Uninstall"),
-        Stage::VerifyZap => {
-            for path in &paths.remove {
-                if present(path)? {
-                    return Err(format!("Zap left {}", path.display()));
-                }
-            }
-            verify_preserved(paths.keep.iter().map(|path| fixture_file(path)), "Zap")
-        }
-    }
-}
-
-pub(crate) fn run(stage: Stage, runner_temp: Option<&Path>) -> Result<(), String> {
-    let home = env::home_dir().ok_or("Could not resolve the runner's home directory")?;
-    let root = runner_temp.ok_or("RUNNER_TEMP must hold the cask metadata and cleanup fixtures")?;
-    execute(
-        stage,
-        &home,
-        root,
-        env::var_os("RUNNER_ENVIRONMENT").as_deref(),
-    )
+pub(crate) fn run(stage: Stage) -> Result<(), String> {
+    FixturePaths::runner()?.verify(stage)
 }
 
 #[cfg(test)]

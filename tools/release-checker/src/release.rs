@@ -64,7 +64,7 @@ fn lowercase_sha256(text: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub(crate) fn cask_entry(info: &Value) -> Result<&Value, String> {
+fn cask_entry(info: &Value) -> Result<&Value, String> {
     let Some([entry @ Value::Object(_)]) = info["casks"].as_array().map(Vec::as_slice) else {
         return Err("Expected one Homebrew cask in brew info JSON".into());
     };

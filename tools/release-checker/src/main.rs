@@ -13,18 +13,20 @@ mod cleanup;
 mod command;
 mod release;
 
-const USAGE: &str = "Usage: kiseki-cask-release-checker --cask-info PATH [--dmg PATH [--sparkle-bundle PATH]]\n\
+const USAGE: &str = "Usage: kiseki-cask-release-checker --cask-info PATH [--dmg PATH [--sparkle-bundle PATH]] [--seed-cleanup-fixtures]\n\
        kiseki-cask-release-checker --cleanup-fixtures STAGE\n\n\
 Verify the cask, checksums and appcast against one versioned release.\n\n\
   --cask-info PATH       JSON from brew info --json=v2 --cask naviapps/tap/kiseki\n\
   --dmg PATH             Also verify an already downloaded DMG\n\
   --sparkle-bundle PATH  Check the app bundle and verify its Sparkle signature. Requires --dmg.\n\
-  --cleanup-fixtures    Run seed, verify-uninstall, or verify-zap for a disposable runner";
+  --seed-cleanup-fixtures  Seed fixtures after release verification on a disposable runner\n\
+  --cleanup-fixtures    Check fixtures with verify-uninstall or verify-zap";
 
 struct Arguments {
     cask_info: PathBuf,
     dmg: Option<PathBuf>,
     bundle: Option<PathBuf>,
+    seed_cleanup_fixtures: bool,
 }
 
 enum Invocation {
@@ -50,6 +52,7 @@ fn parse_arguments(
     let mut cask_info = None;
     let mut dmg = None;
     let mut bundle = None;
+    let mut seed_cleanup_fixtures = false;
     while let Some(argument) = args.next() {
         if argument == "-h" {
             return Ok(Invocation::Help);
@@ -57,6 +60,10 @@ fn parse_arguments(
         let Some(arg) = argument.to_str() else {
             return Err(format!("Unrecognized argument: {:?}", argument));
         };
+        if arg == "--seed-cleanup-fixtures" {
+            seed_cleanup_fixtures = true;
+            continue;
+        }
         let (name, inline) = arg
             .split_once('=')
             .map_or((arg, None), |(name, value)| (name, Some(value)));
@@ -80,6 +87,7 @@ fn parse_arguments(
         cask_info: cask_info.ok_or("pass --cask-info")?,
         dmg,
         bundle,
+        seed_cleanup_fixtures,
     }))
 }
 
@@ -93,6 +101,10 @@ fn read_cask(path: &Path) -> Result<serde_json::Value, String> {
 fn run(arguments: Arguments) -> Result<(), String> {
     let info = read_cask(&arguments.cask_info)?;
     let cask = release::VersionedCask::read(&info)?;
+    let cleanup = arguments
+        .seed_cleanup_fixtures
+        .then(|| cleanup::FixturePaths::for_seed(cask.entry))
+        .transpose()?;
     let version = cask.version;
     let bundle = arguments
         .bundle
@@ -120,6 +132,9 @@ fn run(arguments: Arguments) -> Result<(), String> {
             "Verified the Sparkle update signature over the DMG using the supplied bundle's public key."
         );
     }
+    if let Some(cleanup) = cleanup {
+        cleanup.seed()?;
+    }
     Ok(())
 }
 
@@ -137,10 +152,7 @@ fn main() -> ExitCode {
     let args = env::args_os().skip(1).peekable();
     match parse_arguments(args) {
         Ok(Invocation::VerifyRelease(arguments)) => finish(run(arguments)),
-        Ok(Invocation::Cleanup(stage)) => {
-            let runner_temp = env::var_os("RUNNER_TEMP").filter(|path| !path.is_empty());
-            finish(cleanup::run(stage, runner_temp.as_deref().map(Path::new)))
-        }
+        Ok(Invocation::Cleanup(stage)) => finish(cleanup::run(stage)),
         Ok(Invocation::Help) => {
             println!("{USAGE}");
             ExitCode::SUCCESS
