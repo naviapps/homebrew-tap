@@ -1,0 +1,38 @@
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
+
+[tools]
+dprint = "0.65.0"
+actionlint = "1.7.12"
+shellcheck = "0.11.0"
+
+[vars]
+release_checker_manifest = "tools/release-checker/Cargo.toml"
+
+[tasks.check]
+description = "Check formatting and workflows and test the release verifier"
+run = [
+  "dprint check",
+  'shellcheck="$(mise which shellcheck)" && actionlint "-shellcheck=$shellcheck" -pyflakes=',
+  "cargo fmt --manifest-path {{ vars.release_checker_manifest }} -- --check",
+  "cargo clippy --locked --manifest-path {{ vars.release_checker_manifest }} --all-targets -- -D warnings",
+  "cargo test --locked --manifest-path {{ vars.release_checker_manifest }}",
+]
+
+[tasks."cask:verify"]
+description = "Verify the cask and its exact public release assets"
+raw_args = true
+run = "cargo run --quiet --locked --manifest-path {{ vars.release_checker_manifest }} --"
+
+[tasks."lint:cask"]
+description = "Check the local cask with Homebrew style (macOS)"
+env.HOMEBREW_NO_AUTO_UPDATE = "1"
+env.HOMEBREW_DEVELOPER = "1"
+run = "brew style ./Casks/kiseki.rb"
+
+[tasks.format]
+description = "Format owned Markdown, JSON, TOML, YAML, and Rust"
+run = [
+  "dprint fmt",
+  "cargo fmt --manifest-path {{ vars.release_checker_manifest }}",
+]

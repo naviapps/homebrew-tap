@@ -1,0 +1,83 @@
+name: Cask
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: [README.md]
+  pull_request:
+    paths-ignore: [README.md]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kiseki:
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      CASK_TOKEN: naviapps/tap/kiseki
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.11.14
+          install_args: dprint actionlint shellcheck rust
+      - name: Check files, workflows, and the release verifier
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/kiseki-cask-target"
+          mise run check
+          verifier="$CARGO_TARGET_DIR/debug/kiseki-cask-release-checker"
+          test -x "$verifier"
+          printf 'CASK_VERIFY=%s\n' "$verifier" >> "$GITHUB_ENV"
+      - name: Check local cask style
+        run: mise run lint:cask
+      - name: Tap the proposed checkout
+        run: |
+          brew tap naviapps/tap "file://${GITHUB_WORKSPACE}"
+          if brew command trust >/dev/null 2>&1; then
+            brew trust --cask "$CASK_TOKEN"
+          fi
+      - name: Record metadata for the installed cask definition
+        run: brew info --json=v2 --cask "$CASK_TOKEN" > "${RUNNER_TEMP}/kiseki-cask.json"
+      - name: Audit and cache the disk image
+        run: brew audit --strict --online --skip-style --cask "$CASK_TOKEN"
+      - name: Verify the disk image and isolated installation
+        run: |
+          dmg_path="$(brew --cache --cask "$CASK_TOKEN")"
+          xcrun stapler validate "$dmg_path"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg_path"
+
+          app_dir="${RUNNER_TEMP}/kiseki-apps"
+          app_bundle="$app_dir/Kiseki.app"
+          brew install --cask --require-sha --appdir="$app_dir" "$CASK_TOKEN"
+          codesign --verify --deep --strict --verbose=2 "$app_bundle"
+          spctl --assess --type execute --verbose=2 "$app_bundle"
+          "$CASK_VERIFY" --verify-installed --dmg "$dmg_path"
+      - name: Seed cleanup fixtures
+        run: '"$CASK_VERIFY" --cleanup-fixtures seed'
+      - name: Verify ordinary uninstall preserves data
+        run: |
+          brew uninstall --cask "$CASK_TOKEN"
+          test ! -e "${RUNNER_TEMP}/kiseki-apps/Kiseki.app"
+          "$CASK_VERIFY" --cleanup-fixtures verify-uninstall
+      - name: Verify zap removes only app data
+        run: |
+          # The ordinary uninstall removes this cask's individual trust.
+          if brew command trust >/dev/null 2>&1; then
+            brew trust --cask "$CASK_TOKEN"
+          fi
+          brew uninstall --cask --zap --force "$CASK_TOKEN"
+          "$CASK_VERIFY" --cleanup-fixtures verify-zap
+      - name: Uninstall
+        if: always()
+        run: |
+          if brew list --cask "$CASK_TOKEN" >/dev/null 2>&1; then
+            brew uninstall --cask "$CASK_TOKEN"
+          fi
+          test ! -e "${RUNNER_TEMP}/kiseki-apps/Kiseki.app"
