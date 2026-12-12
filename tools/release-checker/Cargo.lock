@@ -184,12 +184,10 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 name = "kiseki-cask-release-checker"
 version = "0.1.0"
 dependencies = [
- "base64",
- "ed25519-dalek",
  "plist",
- "roxmltree",
  "serde_json",
  "sha2",
+ "sparkle-release",
  "tempfile",
 ]
 
@@ -369,6 +367,16 @@ name = "signature"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
+
+[[package]]
+name = "sparkle-release"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "ed25519-dalek",
+ "roxmltree",
+ "sha2",
+]
 
 [[package]]
 name = "subtle"

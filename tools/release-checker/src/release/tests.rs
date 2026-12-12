@@ -1,7 +1,8 @@
 use super::*;
 use serde_json::json;
-use std::{fs, mem};
+use std::{fmt::Write as _, fs, mem};
 
+const SPARKLE: &str = "http://www.andymatuschak.org/xml-namespaces/sparkle";
 const VERSION: &str = "1.2.3";
 const RELEASE: &str = "https://github.com/naviapps/kiseki/releases/download/v1.2.3";
 const URL: &str = "https://github.com/naviapps/kiseki/releases/download/v1.2.3/Kiseki.dmg";
@@ -38,7 +39,7 @@ fn feed() -> String {
 fn manifest(feed: Option<&[u8]>) -> Vec<u8> {
     let mut manifest = format!("{DIGEST}  {DMG}\n");
     if let Some(feed) = feed {
-        let digest = hex_digest(&Sha256::digest(feed));
+        let digest = format_sha256(&Sha256::digest(feed).into());
         writeln!(manifest, "{digest}  {APPCAST}").unwrap();
     }
     manifest.into_bytes()
@@ -208,7 +209,7 @@ fn appcast_bytes_must_match_before_xml_parsing() {
 fn appcast_validates_exact_structure_namespace_and_metadata() {
     let feed = feed();
     for (xml, expected) in [
-        ("<rss".into(), "Malformed published appcast.xml"),
+        ("<rss".into(), "Malformed appcast XML"),
         (
             format!("<!-- <!DOCTYPE rss> -->{feed}"),
             "document type declaration",
@@ -244,15 +245,15 @@ fn appcast_validates_exact_structure_namespace_and_metadata() {
                 "<enclosure ",
                 "<enclosure xmlns=\"https://example.invalid\" ",
             ),
-            "exact GitHub release tag",
+            "expected artifact URL",
         ),
         (
             feed.replace("<enclosure ", "<enclosure/><enclosure "),
-            "exact GitHub release tag",
+            "expected artifact URL",
         ),
         (
             feed.replace("download/v1.2.3/", "download/v1.2.4/"),
-            "exact GitHub release tag",
+            "expected artifact URL",
         ),
         (
             feed.replace(" s:edSignature=\"fixture\"", ""),
@@ -264,14 +265,14 @@ fn appcast_validates_exact_structure_namespace_and_metadata() {
         ),
         (
             feed.replace(&format!("length=\"{}\"", IMAGE.len()), "length=\"0\""),
-            "positive disk-image length",
+            "positive artifact length",
         ),
         (
             feed.replace(
                 &format!("length=\"{}\"", IMAGE.len()),
                 "length=\"18446744073709551616\"",
             ),
-            "positive disk-image length",
+            "positive artifact length",
         ),
     ] {
         reject_appcast(manifest(Some(xml.as_bytes())), xml.into_bytes(), expected);
@@ -279,76 +280,37 @@ fn appcast_validates_exact_structure_namespace_and_metadata() {
 }
 
 #[test]
-fn appcast_reads_build_text_across_xml_nodes() {
+fn appcast_enforces_unambiguous_utf8_text() {
     let feed = feed().replace(">42<", ">4<!-- ignore --><?pi x?><![CDATA[2]]><");
     for xml in [
         format!("\u{feff}{feed}"),
-        format!("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n{feed}"),
-        feed.replace("</s:version>", "<nested/>99</s:version>"),
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{feed}"),
+        format!("<?xml version=\"1.0\" encoding=\"US-ASCII\"?>\n{feed}"),
         feed.replace("<rss ", "<rss xmlns=\"\" "),
     ] {
         assert_eq!(
-            appcast_enclosure(xml.as_bytes(), VERSION, URL)
+            Enclosure::parse(xml.as_bytes(), VERSION, URL)
                 .unwrap()
-                .build,
+                .build(),
             "42"
         );
     }
-}
-
-#[test]
-fn signed_image_rejects_changed_bytes_and_invalid_metadata() {
-    let root = tempfile::tempdir().unwrap();
-    let dmg = root.path().join("Kiseki 日本語.dmg");
-    fs::write(&dmg, b"r").unwrap();
-    let digest = hex_digest(&Sha256::digest(b"r"));
-    let enclosure = Enclosure {
-        length: 1,
-        signature: SIGNATURE.into(),
-        build: "42".into(),
-    };
-    verify_signed_dmg(&dmg, &digest, &format!(" \n{PUBLIC_KEY}\t"), &enclosure).unwrap();
-
-    assert!(
-        verify_signed_dmg(&dmg, DIGEST, PUBLIC_KEY, &enclosure)
-            .unwrap_err()
-            .contains("checksum differs")
-    );
-    for key in ["not base64", "cg=="] {
-        assert!(
-            verify_signed_dmg(&dmg, &digest, key, &enclosure)
-                .unwrap_err()
-                .contains("valid Ed25519 public key")
-        );
+    for (xml, expected) in [
+        (
+            format!("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n{feed}"),
+            "Malformed appcast XML",
+        ),
+        (
+            feed.replace("</s:version>", "<nested/>99</s:version>"),
+            "numeric Sparkle build number",
+        ),
+        (
+            feed.replace("s:edSignature=\"fixture\"", "s:edSignature=\" fixture \""),
+            "Sparkle signature metadata",
+        ),
+    ] {
+        reject_appcast(manifest(Some(xml.as_bytes())), xml.into_bytes(), expected);
     }
-    for signature in ["not base64", "cg=="] {
-        let invalid = Enclosure {
-            signature: signature.into(),
-            build: enclosure.build.clone(),
-            ..enclosure
-        };
-        assert!(
-            verify_signed_dmg(&dmg, &digest, PUBLIC_KEY, &invalid)
-                .unwrap_err()
-                .contains("valid Ed25519 signature")
-        );
-    }
-
-    fs::write(&dmg, b"rr").unwrap();
-    let digest = hex_digest(&Sha256::digest(b"rr"));
-    assert!(
-        verify_signed_dmg(&dmg, &digest, PUBLIC_KEY, &enclosure)
-            .unwrap_err()
-            .contains("length differs")
-    );
-
-    fs::write(&dmg, b"s").unwrap();
-    let digest = hex_digest(&Sha256::digest(b"s"));
-    assert!(
-        verify_signed_dmg(&dmg, &digest, PUBLIC_KEY, &enclosure)
-            .unwrap_err()
-            .contains("signature does not match")
-    );
 }
 
 #[test]
@@ -361,7 +323,7 @@ fn verified_bundle_provides_the_public_key_for_the_image() {
     fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
     fs::write(bundle.join("Contents/MacOS/Kiseki"), b"fixture").unwrap();
     fs::write(&dmg, b"r").unwrap();
-    let digest = hex_digest(&Sha256::digest(b"r"));
+    let digest = format_sha256(&Sha256::digest(b"r").into());
     let mut info = cask_info();
     info["casks"][0]["sha256"] = json!(digest);
     let xml = feed()
@@ -370,7 +332,7 @@ fn verified_bundle_provides_the_public_key_for_the_image() {
             "s:edSignature=\"fixture\"",
             &format!("s:edSignature=\"{SIGNATURE}\""),
         );
-    let appcast_digest = hex_digest(&Sha256::digest(xml.as_bytes()));
+    let appcast_digest = format_sha256(&Sha256::digest(xml.as_bytes()).into());
     let manifest = format!("{digest}  {DMG}\n{appcast_digest}  {APPCAST}\n");
     let plist = bundle.join("Contents/Info.plist");
     for candidate in [PUBLIC_KEY, other_key] {
@@ -420,7 +382,6 @@ fn local_dmg_and_optional_signature_use_the_verified_release() {
     let root = tempfile::tempdir().unwrap();
     let dmg = root.path().join("Kiseki 日本語.dmg");
     fs::write(&dmg, IMAGE).unwrap();
-    check_image(&dmg, DIGEST, IMAGE.len() as u64, |_| {}).unwrap();
     let info = cask_info();
     let feed = feed();
 
@@ -459,77 +420,4 @@ fn local_dmg_and_optional_signature_use_the_verified_release() {
         "Local DMG checksum differs",
     );
     assert_eq!(calls, [MANIFEST, APPCAST]);
-}
-
-#[test]
-fn image_proof_hashes_every_chunk_and_bounds_the_signature_input() {
-    let root = tempfile::tempdir().unwrap();
-    let dmg = root.path().join("Kiseki.dmg");
-    let bytes = vec![0x73; 3 * 64 * 1024 + 1];
-    fs::write(&dmg, &bytes).unwrap();
-    let digest = hex_digest(&Sha256::digest(&bytes));
-    let mut signed_bytes = Vec::new();
-    check_image(&dmg, &digest, bytes.len() as u64, |chunk| {
-        signed_bytes.extend_from_slice(chunk)
-    })
-    .unwrap();
-    assert_eq!(signed_bytes, bytes);
-
-    for (digest, error) in [
-        (digest.as_str(), "length differs"),
-        (DIGEST, "checksum differs"),
-    ] {
-        let mut prefix = Vec::new();
-        let result = check_image(&dmg, digest, 64 * 1024, |chunk| {
-            prefix.extend_from_slice(chunk);
-        });
-        assert!(result.unwrap_err().contains(error));
-        assert_eq!(prefix, bytes[..64 * 1024]);
-    }
-}
-
-#[test]
-fn streamed_image_keeps_strict_signature_checks_and_file_error_order() {
-    use ed25519_dalek::{Signer, SigningKey};
-
-    let root = tempfile::tempdir().unwrap();
-    let dmg = root.path().join("Kiseki.dmg");
-    let bytes = vec![0x73; 3 * 64 * 1024 + 1];
-    fs::write(&dmg, &bytes).unwrap();
-    let digest = hex_digest(&Sha256::digest(&bytes));
-    let signing_key = SigningKey::from_bytes(&[7; 32]);
-    let key = signing_key.verifying_key();
-    let signature = signing_key.sign(&bytes);
-    let weak_key = VerifyingKey::from_bytes(&[0; 32]).unwrap();
-    for (candidate, signature, admitted) in [
-        (key, signature, true),
-        (weak_key, signature, false),
-        (
-            key,
-            Signature::from_components([0; 32], *signature.s_bytes()),
-            false,
-        ),
-        (
-            key,
-            Signature::from_components(*signature.r_bytes(), [0xff; 32]),
-            false,
-        ),
-    ] {
-        let enclosure = Enclosure {
-            length: bytes.len() as u64,
-            signature: STANDARD.encode(signature.to_bytes()),
-            build: "42".into(),
-        };
-        let encoded_key = STANDARD.encode(candidate.to_bytes());
-        assert_eq!(strict_verifier(&candidate, &signature).is_some(), admitted);
-        let result = verify_signed_dmg(&dmg, &digest, &encoded_key, &enclosure);
-        assert_eq!(
-            result.is_ok(),
-            candidate.verify_strict(&bytes, &signature).is_ok()
-        );
-        check_error(
-            verify_signed_dmg(&dmg, DIGEST, &encoded_key, &enclosure),
-            "Local DMG checksum differs",
-        );
-    }
 }

@@ -14,15 +14,15 @@ description = "Check formatting and workflows and test the release verifier"
 run = [
   "dprint check",
   'shellcheck="$(mise which shellcheck)" && actionlint "-shellcheck=$shellcheck" -pyflakes=',
-  "cargo fmt --manifest-path {{ vars.release_checker_manifest }} -- --check",
-  "cargo clippy --locked --manifest-path {{ vars.release_checker_manifest }} --all-targets -- -D warnings",
-  "cargo test --locked --manifest-path {{ vars.release_checker_manifest }}",
+  "cargo fmt --all --manifest-path {{ vars.release_checker_manifest }} -- --check",
+  "cargo clippy --locked --manifest-path {{ vars.release_checker_manifest }} --workspace --all-targets -- -D warnings",
+  "cargo test --locked --manifest-path {{ vars.release_checker_manifest }} --workspace",
 ]
 
 [tasks."cask:verify"]
 description = "Verify the cask and its exact public release assets"
 raw_args = true
-run = "cargo run --quiet --locked --manifest-path {{ vars.release_checker_manifest }} --"
+run = "cargo run --quiet --locked --manifest-path {{ vars.release_checker_manifest }} -p kiseki-cask-release-checker --"
 
 [tasks."lint:cask"]
 description = "Check the local cask with Homebrew style (macOS)"
@@ -34,5 +34,5 @@ run = "brew style ./Casks/kiseki.rb"
 description = "Format owned Markdown, JSON, TOML, YAML, and Rust"
 run = [
   "dprint fmt",
-  "cargo fmt --manifest-path {{ vars.release_checker_manifest }}",
+  "cargo fmt --all --manifest-path {{ vars.release_checker_manifest }}",
 ]
