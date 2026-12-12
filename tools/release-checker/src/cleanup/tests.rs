@@ -44,8 +44,7 @@ impl Fixture {
     }
 
     fn paths(&self) -> FixturePaths {
-        let info = read_cask(&self.runner.join("kiseki-cask.json")).unwrap();
-        FixturePaths::from_cask(&info, &self.home, &self.runner).unwrap()
+        FixturePaths::new(&self.home, &self.runner)
     }
 
     fn run(&self, stage: Stage, environment: Option<&str>) -> Result<(), String> {
@@ -275,11 +274,15 @@ fn zap_requires_production_roots_to_be_absent_and_controls_to_survive() {
 fn verification_cannot_redefine_the_seeded_paths() {
     let fixture = Fixture::new();
     fixture.seed();
+    let path = fixture_file(&fixture.paths().remove[0]);
     fixture.write_trash(&[]);
-    for stage in [Stage::VerifyUninstall, Stage::VerifyZap] {
-        let error = fixture.run(stage, None).unwrap_err();
-        assert!(error.contains("reviewed production paths"), "{error}");
-    }
+    fixture.run(Stage::VerifyUninstall, None).unwrap();
+    fs::remove_file(fixture.runner.join("kiseki-cask.json")).unwrap();
+    let error = fixture.run(Stage::VerifyZap, None).unwrap_err();
+    assert!(error.contains("Zap left"), "{error}");
+    fs::remove_file(path).unwrap();
+    let error = fixture.run(Stage::VerifyUninstall, None).unwrap_err();
+    assert!(error.contains("Uninstall changed"), "{error}");
 }
 
 #[cfg(unix)]

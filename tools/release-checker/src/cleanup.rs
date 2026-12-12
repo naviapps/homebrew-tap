@@ -39,12 +39,27 @@ impl Stage {
 }
 
 struct FixturePaths {
-    remove: Vec<PathBuf>,
+    remove: [PathBuf; PRODUCTION_PATHS.len()],
     keep: Vec<PathBuf>,
 }
 
 impl FixturePaths {
-    fn from_cask(info: &Value, home: &Path, root: &Path) -> Result<Self, String> {
+    fn new(home: &Path, root: &Path) -> Self {
+        let library = home.join("Library");
+        let remove = PRODUCTION_PATHS.map(|path| library.join(path));
+        let keep = remove
+            .iter()
+            .map(|path| {
+                let mut control = path.as_os_str().to_os_string();
+                control.push(".QA");
+                PathBuf::from(control)
+            })
+            .chain(std::iter::once(root.join("exported-gestures.kiseki")))
+            .collect();
+        Self { remove, keep }
+    }
+
+    fn check_cask(&self, info: &Value, home: &Path) -> Result<(), String> {
         let artifacts = cask_entry(info)?["artifacts"]
             .as_array()
             .ok_or("Expected one explicit cask cleanup list")?;
@@ -56,7 +71,7 @@ impl FixturePaths {
             return Err("Expected one explicit cask cleanup list".into());
         };
         let trash_error = "Cask cleanup paths must be an explicit list";
-        let remove = zap["trash"]
+        let trash = zap["trash"]
             .as_array()
             .ok_or(trash_error)?
             .iter()
@@ -67,25 +82,11 @@ impl FixturePaths {
                     .map_or_else(|| PathBuf::from(path), |relative| home.join(relative)))
             })
             .collect::<Result<Vec<_>, &str>>()?;
-        let library = home.join("Library");
-        if remove.len() != PRODUCTION_PATHS.len()
-            || !PRODUCTION_PATHS
-                .iter()
-                .all(|path| remove.contains(&library.join(path)))
-        {
-            return Err("Cask cleanup paths differ from the reviewed production paths".into());
+        if trash.len() == self.remove.len() && self.remove.iter().all(|path| trash.contains(path)) {
+            Ok(())
+        } else {
+            Err("Cask cleanup paths differ from the reviewed production paths".into())
         }
-        let mut keep = Vec::with_capacity(remove.len() + 1);
-        for path in &remove {
-            let mut name = path
-                .file_name()
-                .ok_or("Expected a reviewed cask cleanup file name")?
-                .to_os_string();
-            name.push(".QA");
-            keep.push(path.with_file_name(name));
-        }
-        keep.push(root.join("exported-gestures.kiseki"));
-        Ok(Self { remove, keep })
     }
 
     fn all(&self) -> impl Iterator<Item = &Path> {
@@ -195,10 +196,12 @@ fn execute(
     if stage == Stage::Seed && runner_environment != Some(OsStr::new("github-hosted")) {
         return Err("Requires a disposable runner".into());
     }
-    let cask = read_cask(&root.join(CASK_INFO_FILE))?;
-    let paths = FixturePaths::from_cask(&cask, home, root)?;
+    let paths = FixturePaths::new(home, root);
     match stage {
-        Stage::Seed => seed(&paths),
+        Stage::Seed => {
+            paths.check_cask(&read_cask(&root.join(CASK_INFO_FILE))?, home)?;
+            seed(&paths)
+        }
         Stage::VerifyUninstall => verify_preserved(paths.all().map(fixture_file), "Uninstall"),
         Stage::VerifyZap => {
             for path in &paths.remove {
