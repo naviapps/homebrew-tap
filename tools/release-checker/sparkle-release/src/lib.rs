@@ -1,10 +1,12 @@
-//! Validate a single-release Sparkle appcast and its artifact.
+//! Validate Sparkle appcasts, release builds and artifacts.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signature, StreamVerifier, VerifyingKey};
 use roxmltree::{Document, Node};
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
+    cmp::Ordering,
     fmt::{self, Write as _},
     io::{self, Read},
 };
@@ -27,7 +29,8 @@ impl Enclosure {
         if bytes.len() > MAXIMUM_APPCAST_BYTES {
             return Err("Appcast exceeds the size limit".into());
         }
-        let xml = utf8_xml(bytes).ok_or(MALFORMED)?;
+        let xml = decode_xml(bytes, false).ok_or(MALFORMED)?;
+        let xml = xml.strip_prefix('\u{feff}').unwrap_or(&xml);
         if xml.contains("<!DOCTYPE") {
             return Err("Appcast must not contain a document type declaration".into());
         }
@@ -110,9 +113,82 @@ impl Enclosure {
     }
 }
 
-fn utf8_xml(bytes: &[u8]) -> Option<&str> {
-    let xml = str::from_utf8(bytes).ok()?;
-    let text = xml.strip_prefix('\u{feff}').unwrap_or(xml);
+#[derive(Debug, PartialEq, Eq)]
+pub enum BuildAdvanceError {
+    InvalidCurrentBuild,
+    InvalidPublishedFeed,
+    NotNewer { published: String },
+}
+
+impl fmt::Display for BuildAdvanceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidCurrentBuild => f.write_str("Invalid current Sparkle build number"),
+            Self::InvalidPublishedFeed => f.write_str("Could not read published Sparkle builds"),
+            Self::NotNewer { published } => write!(f, "Build must be newer than {published}"),
+        }
+    }
+}
+
+impl std::error::Error for BuildAdvanceError {}
+
+/// Compare a candidate build against every release in a bounded published feed.
+/// Historical feeds may carry a version on the enclosure and use UTF-16 XML.
+pub fn verify_build_advance(current: &str, feed: impl Read) -> Result<(), BuildAdvanceError> {
+    use BuildAdvanceError::{InvalidCurrentBuild, InvalidPublishedFeed, NotNewer};
+
+    let current = significant_build(current).ok_or(InvalidCurrentBuild)?;
+    let mut bytes = Vec::new();
+    feed.take(MAXIMUM_APPCAST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| InvalidPublishedFeed)?;
+    if bytes.len() > MAXIMUM_APPCAST_BYTES {
+        return Err(InvalidPublishedFeed);
+    }
+    let published = highest_published_build(&bytes).ok_or(InvalidPublishedFeed)?;
+    if compare_builds(current, &published).is_gt() {
+        Ok(())
+    } else {
+        Err(NotNewer { published })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    Utf8,
+    Utf16Le,
+    Utf16Be,
+}
+
+fn decode_xml(bytes: &[u8], allow_utf16: bool) -> Option<Cow<'_, str>> {
+    use Encoding::*;
+
+    let (encoding, bytes) = match bytes {
+        [0xff, 0xfe, data @ ..] if allow_utf16 => (Utf16Le, data),
+        [0xfe, 0xff, data @ ..] if allow_utf16 => (Utf16Be, data),
+        [b'<' | b' ' | b'\t' | b'\r' | b'\n', 0, ..] if allow_utf16 => (Utf16Le, bytes),
+        [0, b'<' | b' ' | b'\t' | b'\r' | b'\n', ..] if allow_utf16 => (Utf16Be, bytes),
+        _ => (Utf8, bytes),
+    };
+    let xml = if encoding == Utf8 {
+        Cow::Borrowed(str::from_utf8(bytes).ok()?)
+    } else {
+        let (pairs, remainder) = bytes.as_chunks::<2>();
+        if !remainder.is_empty() {
+            return None;
+        }
+        let read = if encoding == Utf16Le {
+            u16::from_le_bytes
+        } else {
+            u16::from_be_bytes
+        };
+        Cow::Owned(
+            char::decode_utf16(pairs.iter().copied().map(read))
+                .collect::<Result<String, _>>()
+                .ok()?,
+        )
+    };
+    let text = xml.strip_prefix('\u{feff}').unwrap_or(&xml);
     // roxmltree validates declaration syntax but trusts its caller to decode the bytes.
     if let Some((header, _)) = text
         .strip_prefix("<?xml")
@@ -129,19 +205,80 @@ fn utf8_xml(bytes: &[u8]) -> Option<&str> {
             .next()
             .filter(|ch| matches!(ch, '\'' | '"'))?;
         let (name, _) = quoted[1..].split_once(quote)?;
-        let utf8 = ["UTF-8", "UTF8", "UTF_8"];
-        let ascii = ["US-ASCII", "ASCII", "US_ASCII"];
-        if !(utf8.iter().any(|alias| name.eq_ignore_ascii_case(alias))
-            || (text.is_ascii() && ascii.iter().any(|alias| name.eq_ignore_ascii_case(alias))))
-        {
+        let matches_encoding = match encoding {
+            Utf8 => {
+                let utf8 = ["UTF-8", "UTF8", "UTF_8"];
+                let ascii = ["US-ASCII", "ASCII", "US_ASCII"];
+                utf8.iter().any(|alias| name.eq_ignore_ascii_case(alias))
+                    || (text.is_ascii()
+                        && ascii.iter().any(|alias| name.eq_ignore_ascii_case(alias)))
+            }
+            Utf16Le => name.eq_ignore_ascii_case("UTF-16") || name.eq_ignore_ascii_case("UTF-16LE"),
+            Utf16Be => name.eq_ignore_ascii_case("UTF-16") || name.eq_ignore_ascii_case("UTF-16BE"),
+        };
+        if !matches_encoding {
             return None;
         }
     }
-    Some(text)
+    Some(xml)
+}
+
+fn decimal(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn positive_decimal(text: &str) -> bool {
-    !text.is_empty() && !text.starts_with('0') && text.bytes().all(|byte| byte.is_ascii_digit())
+    !text.starts_with('0') && decimal(text)
+}
+
+fn significant_build(text: &str) -> Option<&str> {
+    if text.len() > MAXIMUM_BUILD_DIGITS || !decimal(text) {
+        return None;
+    }
+    let significant = text.trim_start_matches('0');
+    Some(if significant.is_empty() {
+        "0"
+    } else {
+        significant
+    })
+}
+
+fn compare_builds(left: &str, right: &str) -> Ordering {
+    left.len().cmp(&right.len()).then_with(|| left.cmp(right))
+}
+
+fn highest_published_build(bytes: &[u8]) -> Option<String> {
+    let xml = decode_xml(bytes, true)?;
+    // Parsing options leave document type declarations disabled.
+    let document = Document::parse(&xml).ok()?;
+    let items = document
+        .root_element()
+        .children()
+        .filter(|child| plain_tag(child, "channel"))
+        .flat_map(|channel| channel.children().filter(|child| plain_tag(child, "item")));
+    let mut highest: Option<String> = None;
+    for item in items {
+        let version = if let Some(element) = item
+            .children()
+            .find(|child| child.has_tag_name((SPARKLE, "version")))
+        {
+            Cow::Owned(leading_text(element))
+        } else {
+            Cow::Borrowed(
+                item.children()
+                    .find(|child| plain_tag(child, "enclosure"))?
+                    .attribute((SPARKLE, "version"))?,
+            )
+        };
+        let build = significant_build(&version)?;
+        if highest
+            .as_deref()
+            .is_none_or(|previous| compare_builds(build, previous).is_gt())
+        {
+            highest = Some(build.to_owned());
+        }
+    }
+    highest
 }
 
 fn plain_tag(node: &Node<'_, '_>, name: &str) -> bool {
@@ -162,12 +299,16 @@ fn release_text(item: Node<'_, '_>, name: &str) -> Option<String> {
     if node.children().any(|child| child.is_element()) {
         return None;
     }
-    Some(
-        node.children()
-            .filter(Node::is_text)
-            .filter_map(|child| child.text())
-            .collect(),
-    )
+    Some(leading_text(node))
+}
+
+fn leading_text(node: Node<'_, '_>) -> String {
+    // Include text split by comments or CDATA before any nested element.
+    node.children()
+        .take_while(|child| !child.is_element())
+        .filter(Node::is_text)
+        .filter_map(|child| child.text())
+        .collect()
 }
 
 pub fn format_sha256(digest: &[u8; 32]) -> String {
@@ -273,6 +414,9 @@ fn strict_verifier(key: &VerifyingKey, signature: &Signature) -> Option<StreamVe
     }
     key.verify_stream(signature).ok()
 }
+
+#[cfg(test)]
+mod appcast_tests;
 
 #[cfg(test)]
 mod tests;
