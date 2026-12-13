@@ -36,7 +36,7 @@ pub(crate) fn decimal(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn version_number(text: &str) -> bool {
+pub(crate) fn version_number(text: &str) -> bool {
     text.splitn(3, '.')
         .filter(|part| *part == "0" || positive_decimal(part))
         .count()
@@ -47,7 +47,7 @@ fn positive_decimal(text: &str) -> bool {
     !text.starts_with('0') && decimal(text)
 }
 
-fn lowercase_sha256(text: &str) -> bool {
+pub(crate) fn lowercase_sha256(text: &str) -> bool {
     text.len() == 64
         && text
             .bytes()
@@ -104,30 +104,46 @@ fn image_error(path: &Path, error: ArtifactError) -> String {
     }
 }
 
-pub(crate) fn verify<'a>(
-    VersionedCask { entry, version }: VersionedCask<'a>,
+fn release_directory(version: &str) -> String {
+    format!("{RELEASES}/v{version}")
+}
+
+pub(crate) fn dmg_url(version: &str) -> String {
+    format!("{}/{DMG}", release_directory(version))
+}
+
+pub(crate) fn verify(
+    VersionedCask { entry, version }: VersionedCask<'_>,
     image: Option<LocalImage<'_>>,
-    mut download: impl FnMut(&str, &str, usize) -> Result<Vec<u8>, String>,
-) -> Result<&'a str, String> {
-    let release = format!("{RELEASES}/v{version}");
-    let url = format!("{release}/{DMG}");
-    if entry["url"].as_str() != Some(&url) {
+    download: impl FnMut(&str, &str, usize) -> Result<Vec<u8>, String>,
+) -> Result<String, String> {
+    if entry["url"].as_str() != Some(&dmg_url(version)) {
         return Err("Cask URL must point to Kiseki.dmg on its exact GitHub release tag".into());
     }
     let expected_digest = entry["sha256"]
         .as_str()
         .filter(|text| lowercase_sha256(text))
         .ok_or("Cask must declare a lowercase SHA-256 digest")?;
+    verify_release(version, Some(expected_digest), image, download)
+}
+
+pub(crate) fn verify_release(
+    version: &str,
+    expected_digest: Option<&str>,
+    image: Option<LocalImage<'_>>,
+    mut download: impl FnMut(&str, &str, usize) -> Result<Vec<u8>, String>,
+) -> Result<String, String> {
+    let release = release_directory(version);
     let manifest = download(&release, MANIFEST, MAXIMUM_MANIFEST_BYTES)?;
     let (digest, appcast_digest) = manifest_digests(&manifest)?;
-    if digest != expected_digest {
+    if expected_digest.is_some_and(|expected| expected != digest) {
         return Err("Cask checksum differs from published SHA256SUMS".into());
     }
     let contents = download(&release, APPCAST, MAXIMUM_APPCAST_BYTES)?;
     if format_sha256(&Sha256::digest(&contents).into()) != appcast_digest {
         return Err("Published appcast.xml checksum differs from SHA256SUMS".into());
     }
-    let enclosure = Enclosure::parse(&contents, version, &url)
+    let enclosure = Enclosure::parse(&contents, version, &dmg_url(version))
         .map_err(|error| format!("Could not verify published {APPCAST}: {error}"))?;
     if let Some(image) = image {
         let key = image
@@ -147,7 +163,7 @@ pub(crate) fn verify<'a>(
                 }
             })?;
     }
-    Ok(expected_digest)
+    Ok(digest.to_owned())
 }
 
 #[cfg(test)]

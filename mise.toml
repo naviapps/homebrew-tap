@@ -24,6 +24,11 @@ description = "Verify the cask and its exact public release assets"
 raw_args = true
 run = "cargo run --quiet --locked --manifest-path {{ vars.release_checker_manifest }} -p kiseki-cask-release-checker --"
 
+[tasks."cask:pin"]
+description = "Update the cask from an exact verified stable Kiseki release"
+raw_args = true
+run = "cargo run --quiet --locked --manifest-path {{ vars.release_checker_manifest }} -p kiseki-cask-release-checker -- --pin"
+
 [tasks."lint:cask"]
 description = "Check the local cask with Homebrew style (macOS)"
 env.HOMEBREW_NO_AUTO_UPDATE = "1"

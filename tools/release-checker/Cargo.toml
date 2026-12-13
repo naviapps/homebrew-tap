@@ -25,6 +25,4 @@ plist = { version = "1.10.1", default-features = false }
 serde_json = "1.0.154"
 sha2.workspace = true
 sparkle-release = { path = "sparkle-release" }
-
-[dev-dependencies]
 tempfile = "3.27.0"

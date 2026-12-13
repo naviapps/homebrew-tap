@@ -11,13 +11,16 @@ use std::{
 mod bundle;
 mod cleanup;
 mod command;
+mod pin;
 mod release;
 
 const USAGE: &str = "Usage: kiseki-cask-release-checker --cask-info PATH [--dmg PATH [--sparkle-bundle PATH]] [--seed-cleanup-fixtures]\n\
+       kiseki-cask-release-checker --pin X.Y.Z [--dmg PATH]\n\
        kiseki-cask-release-checker --cleanup-fixtures STAGE\n\n\
 Verify the cask, checksums and appcast against one versioned release.\n\n\
   --cask-info PATH       JSON from brew info --json=v2 --cask naviapps/tap/kiseki\n\
   --dmg PATH             Also verify an already downloaded DMG\n\
+  --pin X.Y.Z            Update Casks/kiseki.rb from one verified public release\n\
   --sparkle-bundle PATH  Check the app bundle and verify its Sparkle signature. Requires --dmg.\n\
   --seed-cleanup-fixtures  Seed fixtures after release verification on a disposable runner\n\
   --cleanup-fixtures    Check fixtures with verify-uninstall or verify-zap";
@@ -32,12 +35,36 @@ struct Arguments {
 enum Invocation {
     Help,
     VerifyRelease(Arguments),
+    Pin {
+        version: String,
+        dmg: Option<PathBuf>,
+    },
     Cleanup(cleanup::Stage),
 }
 
 fn parse_arguments(
     mut args: std::iter::Peekable<impl Iterator<Item = OsString>>,
 ) -> Result<Invocation, String> {
+    if args.next_if(|argument| argument == "--pin").is_some() {
+        let version = args
+            .next()
+            .and_then(|argument| argument.into_string().ok())
+            .filter(|version| release::version_number(version))
+            .ok_or("Expected a stable Kiseki version in X.Y.Z form")?;
+        let dmg = if args.next_if(|argument| argument == "--dmg").is_some() {
+            Some(PathBuf::from(
+                args.next_if(|path| !path.as_encoded_bytes().starts_with(b"-"))
+                    .ok_or("--dmg requires a path")?,
+            ))
+        } else {
+            None
+        };
+        if args.next().is_some() {
+            return Err("--pin takes a version and optional --dmg PATH".into());
+        }
+        return Ok(Invocation::Pin { version, dmg });
+    }
+
     if args
         .next_if(|argument| argument == "--cleanup-fixtures")
         .is_some()
@@ -148,10 +175,21 @@ fn finish(result: Result<(), String>) -> ExitCode {
     }
 }
 
+fn pin_cask(version: &str, dmg: Option<&Path>) -> Result<(), String> {
+    let path = Path::new("Casks/kiseki.rb");
+    if pin::update(path, version, dmg, command::download)? {
+        println!("Updated {} to Kiseki {version}.", path.display());
+    } else {
+        println!("{} already pins verified Kiseki {version}.", path.display());
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args = env::args_os().skip(1).peekable();
     match parse_arguments(args) {
         Ok(Invocation::VerifyRelease(arguments)) => finish(run(arguments)),
+        Ok(Invocation::Pin { version, dmg }) => finish(pin_cask(&version, dmg.as_deref())),
         Ok(Invocation::Cleanup(stage)) => finish(cleanup::run(stage)),
         Ok(Invocation::Help) => {
             println!("{USAGE}");

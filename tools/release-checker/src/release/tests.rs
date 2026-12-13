@@ -68,11 +68,11 @@ fn no_download(_: &str, _: &str, _: usize) -> Result<Vec<u8>, String> {
     panic!("unexpected download");
 }
 
-fn verify<'a>(
-    info: &'a Value,
+fn verify(
+    info: &Value,
     image: Option<LocalImage<'_>>,
     download: impl FnMut(&str, &str, usize) -> Result<Vec<u8>, String>,
-) -> Result<&'a str, String> {
+) -> Result<String, String> {
     super::verify(VersionedCask::read(info)?, image, download)
 }
 

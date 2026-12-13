@@ -62,10 +62,13 @@ For billing or private account details, email support@kisekiapp.com.
 
 ## Packaging maintenance
 
-After publishing a new stable Kiseki release, update `version` and `sha256` in
-`Casks/kiseki.rb` using the final, stapled public DMG. Keep a versioned URL and
-verify it against the published `SHA256SUMS`. Do not replace existing release
-assets. `brew livecheck --cask naviapps/tap/kiseki` checks the latest stable release.
+After publishing a new stable Kiseki release, run the pin command with its exact
+version, for example `mise run cask:pin -- 1.2.3`. It verifies the published
+`SHA256SUMS` and versioned appcast before updating `version` and `sha256` in
+`Casks/kiseki.rb`. Add `--dmg /path/to/Kiseki.dmg` to check the final local DMG's
+checksum and length before updating. Review the diff and run the Tap checks.
+Do not replace existing release assets. `brew livecheck --cask naviapps/tap/kiseki`
+checks the latest stable release.
 
 Run the pinned checks from this checkout with mise, Homebrew and the macOS
 Xcode command-line tools:

@@ -13,6 +13,7 @@ fn help_and_missing_or_malformed_options_use_the_cli_contract() {
     let stdout = String::from_utf8(help.stdout).unwrap();
     for expected in [
         "--cask-info",
+        "--pin",
         "--dmg",
         "--sparkle-bundle",
         "--cleanup-fixtures",
@@ -24,6 +25,14 @@ fn help_and_missing_or_malformed_options_use_the_cli_contract() {
         (vec![], "pass --cask-info"),
         (vec!["--cask-inf", "cask.json"], "Unrecognized argument"),
         (vec!["--dmg", "--sparkle-bundle"], "requires a path"),
+        (vec!["--pin"], "stable Kiseki version"),
+        (vec!["--pin", "v1.2.3"], "stable Kiseki version"),
+        (vec!["--pin", "1.2.3-beta.1"], "stable Kiseki version"),
+        (vec!["--pin", "1.2.3", "--dmg"], "--dmg requires a path"),
+        (
+            vec!["--pin", "1.2.3", "--sparkle-bundle", "Kiseki.app"],
+            "--pin takes a version and optional --dmg PATH",
+        ),
         (
             vec!["--sparkle-bundle", "Kiseki.app"],
             "Sparkle signature verification requires a local DMG",
