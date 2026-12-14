@@ -192,7 +192,7 @@ fn dangling_targets_and_parent_symlinks_are_refused_before_writes() {
 }
 
 #[test]
-fn uninstall_requires_every_fixture_and_preserves_legacy_line_endings() {
+fn uninstall_requires_every_fixture_and_exact_marker_bytes() {
     let fixture = Fixture::new();
     let paths = fixture.paths();
     fixture.seed();
@@ -200,13 +200,12 @@ fn uninstall_requires_every_fixture_and_preserves_legacy_line_endings() {
     for bytes in [
         b"Homebrew cleanup fixture\r\n".as_slice(),
         b"Homebrew cleanup fixture\r",
+        b"Homebrew cleanup fixture\nx",
     ] {
         fs::write(&retained, bytes).unwrap();
-        fixture.run(Stage::VerifyUninstall).unwrap();
+        let error = fixture.run(Stage::VerifyUninstall).unwrap_err();
+        assert!(error.contains("Uninstall changed"), "{error}");
     }
-    fs::write(&retained, b"Homebrew cleanup fixture\r\nx").unwrap();
-    let error = fixture.run(Stage::VerifyUninstall).unwrap_err();
-    assert!(error.contains("Uninstall changed"), "{error}");
     fs::write(&retained, FIXTURE_CONTENTS).unwrap();
     fs::remove_file(fixture_file(&paths.remove[0])).unwrap();
     let error = fixture.run(Stage::VerifyUninstall).unwrap_err();

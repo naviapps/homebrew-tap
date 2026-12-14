@@ -196,9 +196,7 @@ fn present(path: &Path) -> Result<bool, String> {
 }
 
 fn verify_preserved(paths: impl Iterator<Item = PathBuf>, action: &str) -> Result<(), String> {
-    let body = &FIXTURE_CONTENTS[..FIXTURE_CONTENTS.len() - 1];
-    // Read one byte beyond the longest supported marker to detect trailing data.
-    let limit = body.len() + 3;
+    let limit = FIXTURE_CONTENTS.len() + 1;
     let mut bytes = Vec::with_capacity(limit);
     for path in paths {
         bytes.clear();
@@ -210,7 +208,7 @@ fn verify_preserved(paths: impl Iterator<Item = PathBuf>, action: &str) -> Resul
             || File::open(&path)
                 .and_then(|file| file.take(limit as u64).read_to_end(&mut bytes))
                 .is_err()
-            || !matches!(bytes.strip_prefix(body), Some(b"\n" | b"\r\n" | b"\r"))
+            || bytes != FIXTURE_CONTENTS
         {
             return Err(format!("{action} changed {}", path.display()));
         }
