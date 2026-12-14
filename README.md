@@ -100,7 +100,7 @@ For an edited cask, the pull request workflow audits the proposed checkout.
   cmp ./Casks/kiseki.rb "$tap_dir/Casks/kiseki.rb" || exit
   cask_info=$(brew info --json=v2 --cask "$cask") || exit
   printf '%s\n' "$cask_info" |
-    mise run cask:verify -- --cask-info /dev/stdin
+    mise run cask:verify
 )
 ```
 

@@ -54,7 +54,7 @@ jobs:
           spctl --assess --type execute --verbose=2 "$app_bundle"
           cask_info="$(brew info --json=v2 --cask "$CASK_TOKEN")"
           printf '%s\n' "$cask_info" |
-            mise run cask:verify -- --cask-info /dev/stdin --dmg "$dmg_path" \
+            mise run cask:verify -- --dmg "$dmg_path" \
               --sparkle-bundle "$app_bundle" --seed-cleanup-fixtures
       - name: Verify ordinary uninstall preserves data
         run: |

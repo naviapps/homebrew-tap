@@ -12,7 +12,7 @@ fn help_and_missing_or_malformed_options_use_the_cli_contract() {
     assert!(help.status.success());
     let stdout = String::from_utf8(help.stdout).unwrap();
     for expected in [
-        "--cask-info",
+        "standard input",
         "--pin",
         "--dmg",
         "--sparkle-bundle",
@@ -22,8 +22,7 @@ fn help_and_missing_or_malformed_options_use_the_cli_contract() {
         assert!(stdout.contains(expected));
     }
     for (arguments, message) in [
-        (vec![], "pass --cask-info"),
-        (vec!["--cask-inf", "cask.json"], "Unrecognized argument"),
+        (vec!["--cask-info", "cask.json"], "Unrecognized argument"),
         (vec!["--dmg", "--sparkle-bundle"], "requires a path"),
         (vec!["--pin"], "stable Kiseki version"),
         (vec!["--pin", "v1.2.3"], "stable Kiseki version"),
@@ -73,8 +72,7 @@ fn cleanup_seed_checks_the_runner_before_writing_to_home_or_temp() {
     )
     .unwrap();
     let result = verifier()
-        .arg("--cask-info")
-        .arg(cask)
+        .stdin(fs::File::open(cask).unwrap())
         .arg("--seed-cleanup-fixtures")
         .env("HOME", &home)
         .env("RUNNER_TEMP", &runner)
@@ -96,6 +94,8 @@ fn invalid_release_input_leaves_cleanup_fixtures_unwritten() {
     let cask_info = root.path().join("cask.json");
     let home = root.path().join("home");
     for (info, error) in [
+        ("", "Could not parse Homebrew cask JSON"),
+        ("{", "Could not parse Homebrew cask JSON"),
         ("{}", "Expected one Homebrew cask in brew info JSON"),
         (
             r#"{"casks":[{"full_token":"example/tap/kiseki","version":"1.0.0"}]}"#,
@@ -108,8 +108,7 @@ fn invalid_release_input_leaves_cleanup_fixtures_unwritten() {
     ] {
         fs::write(&cask_info, info).unwrap();
         let result = verifier()
-            .arg("--cask-info")
-            .arg(&cask_info)
+            .stdin(fs::File::open(&cask_info).unwrap())
             .arg("--seed-cleanup-fixtures")
             .env("HOME", &home)
             .env("RUNNER_TEMP", root.path())
@@ -117,7 +116,7 @@ fn invalid_release_input_leaves_cleanup_fixtures_unwritten() {
             .output()
             .unwrap();
         assert_eq!(result.status.code(), Some(1));
-        assert_eq!(String::from_utf8(result.stderr).unwrap().trim(), error);
+        assert!(String::from_utf8(result.stderr).unwrap().starts_with(error));
         assert!(!home.exists());
         assert!(!root.path().join("exported-gestures.kiseki").exists());
     }

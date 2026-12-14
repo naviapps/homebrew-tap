@@ -1,7 +1,6 @@
 use super::*;
 #[cfg(target_os = "macos")]
 use crate::command;
-use crate::read_cask;
 use serde_json::json;
 use std::{fs, path::PathBuf};
 
@@ -22,6 +21,7 @@ const METADATA: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 struct Fixture {
     root: tempfile::TempDir,
     contents: PathBuf,
+    cask_info: serde_json::Value,
 }
 
 impl Fixture {
@@ -30,8 +30,11 @@ impl Fixture {
         let contents = root.path().join("Kiseki.app/Contents");
         fs::create_dir_all(contents.join("MacOS")).unwrap();
         fs::write(contents.join("MacOS").join(EXECUTABLE), b"binary fixture").unwrap();
-        let fixture = Self { root, contents };
-        fixture.write_cask(json!({"casks": [Self::cask()]}));
+        let fixture = Self {
+            root,
+            contents,
+            cask_info: json!({"casks": [Self::cask()]}),
+        };
         fixture.write_plist(METADATA);
         fixture
     }
@@ -44,10 +47,6 @@ impl Fixture {
         })
     }
 
-    fn write_cask(&self, info: serde_json::Value) {
-        fs::write(self.root.path().join("cask.json"), info.to_string()).unwrap();
-    }
-
     fn write_plist(&self, metadata: &str) {
         fs::write(self.contents.join("Info.plist"), metadata).unwrap();
     }
@@ -56,8 +55,7 @@ impl Fixture {
         &self,
         inspect: impl FnOnce(&Path) -> Result<String, String>,
     ) -> Result<String, String> {
-        let info = read_cask(&self.root.path().join("cask.json"))?;
-        let cask = VersionedCask::read(&info)?;
+        let cask = VersionedCask::read(&self.cask_info)?;
         verify(&self.root.path().join("Kiseki.app"), &cask, inspect)
             .map(|_| cask.version.to_owned())
     }
@@ -88,7 +86,7 @@ fn equivalent_minimum_versions_use_exact_declared_executable() {
 
 #[test]
 fn mismatched_casks_and_minimum_metadata_are_rejected_before_lipo() {
-    let fixture = Fixture::new();
+    let mut fixture = Fixture::new();
     for (path, value, error) in [
         (
             "full_token",
@@ -112,10 +110,10 @@ fn mismatched_casks_and_minimum_metadata_are_rejected_before_lipo() {
     ] {
         let mut cask = Fixture::cask();
         cask[path] = value;
-        fixture.write_cask(json!({"casks": [cask]}));
+        fixture.cask_info = json!({"casks": [cask]});
         fixture.reject_before_lipo(error);
     }
-    fixture.write_cask(json!({"casks": [Fixture::cask(), Fixture::cask()]}));
+    fixture.cask_info = json!({"casks": [Fixture::cask(), Fixture::cask()]});
     fixture.reject_before_lipo("one Homebrew cask");
 }
 
