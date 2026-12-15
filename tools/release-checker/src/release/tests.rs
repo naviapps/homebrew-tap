@@ -137,6 +137,23 @@ fn verifies_the_versioned_appcast_without_a_local_image() {
 }
 
 #[test]
+fn verifies_published_manifests_with_unordered_entries_and_crlf() {
+    let feed = feed().into_bytes();
+    let appcast_digest = format_sha256(&Sha256::digest(&feed).into());
+    let checksums =
+        format!("{appcast_digest}  {APPCAST}\r\n{DIGEST}  release notes\r\n{DIGEST}  {DMG}");
+    let mut calls = Vec::new();
+    let actual = verify(
+        &cask_info(),
+        None,
+        fetch(&mut calls, checksums.into_bytes(), feed),
+    )
+    .unwrap();
+    assert_eq!(actual, DIGEST);
+    assert_eq!(calls, [MANIFEST, APPCAST]);
+}
+
+#[test]
 fn manifest_requires_one_well_formed_entry_per_release_asset() {
     let valid = manifest(Some(feed().as_bytes()));
     let dmg_only = manifest(None);

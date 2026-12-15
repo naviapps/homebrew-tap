@@ -319,6 +319,33 @@ pub fn format_sha256(digest: &[u8; 32]) -> String {
     text
 }
 
+/// Decode exactly 64 lowercase ASCII hexadecimal digits.
+pub fn parse_sha256(text: &str) -> Option<[u8; 32]> {
+    fn nibble(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            _ => None,
+        }
+    }
+
+    let text: &[u8; 64] = text.as_bytes().try_into().ok()?;
+    let mut digest = [0; 32];
+    for (byte, &[high, low]) in digest.iter_mut().zip(text.as_chunks::<2>().0) {
+        *byte = (nibble(high)? << 4) | nibble(low)?;
+    }
+    Some(digest)
+}
+
+/// Parse a manifest line without its line ending, preserving the filename.
+pub fn parse_sha256sum_line(line: &str) -> Option<([u8; 32], &str)> {
+    let (digest, filename) = line.split_once("  ")?;
+    if filename.is_empty() {
+        return None;
+    }
+    Some((parse_sha256(digest)?, filename))
+}
+
 #[derive(Debug)]
 pub enum ArtifactError {
     Read(io::Error),

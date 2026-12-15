@@ -1,6 +1,9 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use sparkle_release::{ArtifactError, Enclosure, MAXIMUM_APPCAST_BYTES, format_sha256};
+use sparkle_release::{
+    ArtifactError, Enclosure, MAXIMUM_APPCAST_BYTES, format_sha256, parse_sha256,
+    parse_sha256sum_line,
+};
 use std::{fs::File, path::Path};
 
 use crate::bundle::Metadata;
@@ -47,13 +50,6 @@ fn positive_decimal(text: &str) -> bool {
     !text.starts_with('0') && decimal(text)
 }
 
-pub(crate) fn lowercase_sha256(text: &str) -> bool {
-    text.len() == 64
-        && text
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 fn cask_entry(info: &Value) -> Result<&Value, String> {
     let Some([entry @ Value::Object(_)]) = info["casks"].as_array().map(Vec::as_slice) else {
         return Err("Expected one Homebrew cask in brew info JSON".into());
@@ -64,16 +60,13 @@ fn cask_entry(info: &Value) -> Result<&Value, String> {
     Ok(entry)
 }
 
-fn manifest_digests(contents: &[u8]) -> Result<(&str, &str), String> {
+fn manifest_digests(contents: &[u8]) -> Result<([u8; 32], [u8; 32]), String> {
     let malformed = "Malformed published SHA256SUMS entry";
     let contents = str::from_utf8(contents).map_err(|_| malformed)?;
-    let mut dmg = ("", 0);
-    let mut appcast = ("", 0);
+    let mut dmg = ([0; 32], 0);
+    let mut appcast = ([0; 32], 0);
     for line in contents.lines() {
-        let (digest, name) = line.split_once("  ").ok_or(malformed)?;
-        if !lowercase_sha256(digest) || name.is_empty() {
-            return Err(malformed.into());
-        }
+        let (digest, name) = parse_sha256sum_line(line).ok_or(malformed)?;
         let record = match name {
             DMG => &mut dmg,
             APPCAST => &mut appcast,
@@ -122,7 +115,7 @@ pub(crate) fn verify(
     }
     let expected_digest = entry["sha256"]
         .as_str()
-        .filter(|text| lowercase_sha256(text))
+        .filter(|text| parse_sha256(text).is_some())
         .ok_or("Cask must declare a lowercase SHA-256 digest")?;
     verify_release(version, Some(expected_digest), image, download)
 }
@@ -136,11 +129,12 @@ pub(crate) fn verify_release(
     let release = release_directory(version);
     let manifest = download(&release, MANIFEST, MAXIMUM_MANIFEST_BYTES)?;
     let (digest, appcast_digest) = manifest_digests(&manifest)?;
+    let digest = format_sha256(&digest);
     if expected_digest.is_some_and(|expected| expected != digest) {
         return Err("Cask checksum differs from published SHA256SUMS".into());
     }
     let contents = download(&release, APPCAST, MAXIMUM_APPCAST_BYTES)?;
-    if format_sha256(&Sha256::digest(&contents).into()) != appcast_digest {
+    if Sha256::digest(&contents).as_slice() != appcast_digest {
         return Err("Published appcast.xml checksum differs from SHA256SUMS".into());
     }
     let enclosure = Enclosure::parse(&contents, version, &dmg_url(version))
@@ -153,7 +147,7 @@ pub(crate) fn verify_release(
         let file = File::open(image.path)
             .map_err(|error| image_error(image.path, ArtifactError::Read(error)))?;
         enclosure
-            .verify_artifact(file, Some(digest), key)
+            .verify_artifact(file, Some(&digest), key)
             .map_err(|error| {
                 let error = image_error(image.path, error);
                 if key.is_some() {
@@ -163,7 +157,7 @@ pub(crate) fn verify_release(
                 }
             })?;
     }
-    Ok(digest.to_owned())
+    Ok(digest)
 }
 
 #[cfg(test)]
