@@ -85,7 +85,7 @@ Cargo uses the checked-in lockfile and downloads dependencies on first use.
 The verifier's tests cover the Ed25519 signature, disk image and enclosure metadata.
 Neither task needs the tap or Kiseki installed.
 The reusable checksum and appcast parsers and signature verifier live in the
-[`sparkle-release` Rust library](tools/release-checker/sparkle-release).
+[`sparkle-release` Rust library](https://github.com/naviapps/sdk-tooling/tree/main/crates/sparkle-release).
 
 To verify published release metadata without downloading the disk image, use a
 tap whose cask definition matches this checkout. Run `brew tap naviapps/tap` if

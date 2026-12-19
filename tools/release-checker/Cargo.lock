@@ -371,6 +371,7 @@ checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
 [[package]]
 name = "sparkle-release"
 version = "0.1.0"
+source = "git+https://github.com/naviapps/sdk-tooling.git?rev=e09881308af54b9d33cbf72b3939e61f86a7ad5c#e09881308af54b9d33cbf72b3939e61f86a7ad5c"
 dependencies = [
  "base64",
  "ed25519-dalek",
