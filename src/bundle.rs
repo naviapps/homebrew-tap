@@ -1,3 +1,4 @@
+use sdk_macos_inspector::verify_universal_executable;
 use std::{fs::File, io::BufReader, path::Path};
 
 use crate::release::{VersionedCask, decimal};
@@ -56,11 +57,7 @@ fn macos_version(value: Option<&str>) -> Result<[u32; 3], String> {
     Ok(normalized)
 }
 
-pub(crate) fn verify(
-    app: &Path,
-    cask: &VersionedCask<'_>,
-    inspect_binary: impl FnOnce(&Path) -> Result<String, String>,
-) -> Result<Metadata, String> {
+pub(crate) fn verify(app: &Path, cask: &VersionedCask<'_>) -> Result<Metadata, String> {
     let version = cask.version;
     let Some([minimum]) = cask.entry["depends_on"]["macos"][">="]
         .as_array()
@@ -101,16 +98,12 @@ pub(crate) fn verify(
     if !binary.is_file() {
         return Err("Installed bundle executable is missing".into());
     }
-    let architectures = inspect_binary(&binary)?;
-    if !["arm64", "x86_64"].into_iter().all(|required| {
-        architectures
-            .split_ascii_whitespace()
-            .any(|arch| arch == required)
-    }) {
-        return Err("Installed Kiseki executable must contain arm64 and x86_64 slices".into());
-    }
+    let file = File::open(&binary)
+        .map_err(|error| format!("Could not read {}: {error}", binary.display()))?;
+    verify_universal_executable(file)
+        .map_err(|error| format!("Invalid installed executable {}: {error}", binary.display()))?;
     Ok(metadata)
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

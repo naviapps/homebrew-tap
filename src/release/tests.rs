@@ -338,7 +338,11 @@ fn verified_bundle_provides_the_public_key_for_the_image() {
     let dmg = root.path().join("Kiseki 日本語.dmg");
     let bundle = root.path().join("Kiseki 日本語.app");
     fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
-    fs::write(bundle.join("Contents/MacOS/Kiseki"), b"fixture").unwrap();
+    fs::write(
+        bundle.join("Contents/MacOS/Kiseki"),
+        crate::bundle::tests::universal_executable_fixture(),
+    )
+    .unwrap();
     fs::write(&dmg, b"r").unwrap();
     let digest = format_sha256(&Sha256::digest(b"r").into());
     let mut info = cask_info();
@@ -369,8 +373,7 @@ fn verified_bundle_provides_the_public_key_for_the_image() {
         )
         .unwrap();
         let cask = VersionedCask::read(&info).unwrap();
-        let metadata =
-            crate::bundle::verify(&bundle, &cask, |_| Ok("arm64 x86_64".into())).unwrap();
+        let metadata = crate::bundle::verify(&bundle, &cask).unwrap();
         fs::remove_file(&plist).unwrap();
         let mut calls = Vec::new();
         let result = verify(

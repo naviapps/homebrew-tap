@@ -185,6 +185,7 @@ name = "kiseki-cask-release-checker"
 version = "0.1.0"
 dependencies = [
  "plist",
+ "sdk-macos-inspector",
  "serde_json",
  "sha2",
  "sparkle-release",
@@ -304,6 +305,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "sdk-macos-inspector"
+version = "0.1.0"
+source = "git+https://github.com/naviapps/sdk-tooling.git?rev=0b7dfdc2e3c1c099e10618d6ee662142b86b6005#0b7dfdc2e3c1c099e10618d6ee662142b86b6005"
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -371,7 +377,7 @@ checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
 [[package]]
 name = "sparkle-release"
 version = "0.1.0"
-source = "git+https://github.com/naviapps/sdk-tooling.git?rev=4874bc0c8627378f914737234fbb2a06b94a4f48#4874bc0c8627378f914737234fbb2a06b94a4f48"
+source = "git+https://github.com/naviapps/sdk-tooling.git?rev=0b7dfdc2e3c1c099e10618d6ee662142b86b6005#0b7dfdc2e3c1c099e10618d6ee662142b86b6005"
 dependencies = [
  "base64",
  "ed25519-dalek",

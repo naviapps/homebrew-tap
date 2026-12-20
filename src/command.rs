@@ -1,6 +1,5 @@
 use std::{
     io::Read,
-    path::Path,
     process::{Command, Stdio},
 };
 
@@ -59,25 +58,6 @@ fn read_download(command: &mut Command, name: &str, maximum: usize) -> Result<Ve
 
 pub(crate) fn download(release: &str, name: &str, maximum: usize) -> Result<Vec<u8>, String> {
     read_download(&mut curl_command(release, name, maximum), name, maximum)
-}
-
-pub(crate) fn architectures(binary: &Path) -> Result<String, String> {
-    let output = Command::new("/usr/bin/lipo")
-        .arg("-archs")
-        .arg(binary)
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|error| {
-            format!("Could not inspect installed executable architectures: {error}")
-        })?;
-    if !output.status.success() {
-        return Err(format!(
-            "Could not inspect installed executable architectures: {}",
-            output.status
-        ));
-    }
-    String::from_utf8(output.stdout)
-        .map_err(|_| "Installed executable architectures are not UTF-8".to_owned())
 }
 
 #[cfg(test)]

@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(target_os = "macos")]
-use crate::command;
 use serde_json::json;
 use std::{fs, path::PathBuf};
 
@@ -18,6 +16,25 @@ const METADATA: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 "#;
 
+pub(crate) fn universal_executable_fixture() -> Vec<u8> {
+    const CPU_ARM64: u32 = 0x0100_000c;
+    const CPU_X86_64: u32 = 0x0100_0007;
+
+    // The big-endian fat header is followed by two little-endian MH_EXECUTE headers.
+    #[rustfmt::skip]
+    let table = [
+        0xcafe_babe, 2,
+        CPU_ARM64, 0, 48, 32, 2,
+        CPU_X86_64, 3, 80, 32, 2,
+    ];
+    let mut binary: Vec<u8> = table.into_iter().flat_map(u32::to_be_bytes).collect();
+    for (cpu_type, cpu_subtype) in [(CPU_ARM64, 0), (CPU_X86_64, 3)] {
+        let header = [0xfeed_facf, cpu_type, cpu_subtype, 2, 0, 0, 0, 0];
+        binary.extend(header.into_iter().flat_map(u32::to_le_bytes));
+    }
+    binary
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     contents: PathBuf,
@@ -29,7 +46,6 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let contents = root.path().join("Kiseki.app/Contents");
         fs::create_dir_all(contents.join("MacOS")).unwrap();
-        fs::write(contents.join("MacOS").join(EXECUTABLE), b"binary fixture").unwrap();
         let fixture = Self {
             root,
             contents,
@@ -51,41 +67,34 @@ impl Fixture {
         fs::write(self.contents.join("Info.plist"), metadata).unwrap();
     }
 
-    fn verify(
-        &self,
-        inspect: impl FnOnce(&Path) -> Result<String, String>,
-    ) -> Result<String, String> {
-        let cask = VersionedCask::read(&self.cask_info)?;
-        verify(&self.root.path().join("Kiseki.app"), &cask, inspect)
-            .map(|_| cask.version.to_owned())
+    fn executable(&self) -> PathBuf {
+        self.contents.join("MacOS/Kiseki")
     }
 
-    fn reject_before_lipo(&self, diagnostic: &str) {
-        let error = self
-            .verify(|_| panic!("lipo ran before rejecting invalid input"))
-            .unwrap_err();
+    fn verify(&self) -> Result<String, String> {
+        let cask = VersionedCask::read(&self.cask_info)?;
+        verify(&self.root.path().join("Kiseki.app"), &cask).map(|_| cask.version.to_owned())
+    }
+
+    fn assert_rejected(&self, diagnostic: &str) {
+        let error = self.verify().unwrap_err();
         assert!(error.contains(diagnostic), "{error:?}");
     }
 }
 
 #[test]
-fn equivalent_minimum_versions_use_exact_declared_executable() {
+fn equivalent_minimum_versions_accept_declared_universal_executable() {
     let fixture = Fixture::new();
+    fs::write(fixture.executable(), universal_executable_fixture()).unwrap();
     for minimum in ["26", "26.0", "26.0.0", "00026.000.0"] {
         let revised = METADATA.replace("26.0", minimum);
         fixture.write_plist(&revised);
-        let version = fixture
-            .verify(|binary| {
-                assert_eq!(binary, fixture.contents.join("MacOS/Kiseki"));
-                Ok("x86_64 arm64\n".into())
-            })
-            .unwrap();
-        assert_eq!(version, "1.2.3");
+        assert_eq!(fixture.verify().unwrap(), "1.2.3");
     }
 }
 
 #[test]
-fn mismatched_casks_and_minimum_metadata_are_rejected_before_lipo() {
+fn mismatched_casks_and_minimum_metadata_fail_before_executable_checks() {
     let mut fixture = Fixture::new();
     for (path, value, error) in [
         (
@@ -111,14 +120,14 @@ fn mismatched_casks_and_minimum_metadata_are_rejected_before_lipo() {
         let mut cask = Fixture::cask();
         cask[path] = value;
         fixture.cask_info = json!({"casks": [cask]});
-        fixture.reject_before_lipo(error);
+        fixture.assert_rejected(error);
     }
     fixture.cask_info = json!({"casks": [Fixture::cask(), Fixture::cask()]});
-    fixture.reject_before_lipo("one Homebrew cask");
+    fixture.assert_rejected("one Homebrew cask");
 }
 
 #[test]
-fn wrong_or_untyped_plist_metadata_fails_before_lipo() {
+fn wrong_or_untyped_plist_metadata_fails_before_executable_checks() {
     let fixture = Fixture::new();
     for (original, revised, error) in [
         (
@@ -160,7 +169,7 @@ fn wrong_or_untyped_plist_metadata_fails_before_lipo() {
         ("26.0", "26.1", "match the cask's macOS"),
     ] {
         fixture.write_plist(&METADATA.replace(original, revised));
-        fixture.reject_before_lipo(error);
+        fixture.assert_rejected(error);
     }
     for (invalid, error) in [
         ("<plist", "Invalid bundle metadata"),
@@ -170,7 +179,7 @@ fn wrong_or_untyped_plist_metadata_fails_before_lipo() {
         ),
     ] {
         fixture.write_plist(invalid);
-        fixture.reject_before_lipo(error);
+        fixture.assert_rejected(error);
     }
 }
 
@@ -191,68 +200,46 @@ fn rejects_invalid_minimum_version_components() {
 }
 
 #[test]
-fn requires_a_binary_with_both_named_slices() {
+fn rejects_missing_or_invalid_declared_executable() {
     let fixture = Fixture::new();
-    for arches in ["arm64", "x86_64", "x86_64 arm64e"] {
-        assert!(
-            fixture
-                .verify(|_| Ok(arches.into()))
-                .unwrap_err()
-                .contains("must contain arm64 and x86_64 slices"),
-            "{arches}"
-        );
-    }
-    assert_eq!(
-        fixture
-            .verify(|_| Err("inspection failed".into()))
-            .unwrap_err(),
-        "inspection failed"
-    );
-    fs::remove_file(fixture.contents.join("MacOS/Kiseki")).unwrap();
-    fixture.reject_before_lipo("bundle executable is missing");
+    let binary = fixture.executable();
+    fs::write(
+        binary.with_file_name("Other"),
+        universal_executable_fixture(),
+    )
+    .unwrap();
+    fixture.assert_rejected("bundle executable is missing");
+    fs::write(&binary, b"invalid executable fixture").unwrap();
+    fixture.assert_rejected("Invalid installed executable");
 }
 
 #[test]
 #[cfg(target_os = "macos")]
-fn native_lipo_checks_synthetic_objects_in_the_installed_bundle() {
+fn native_check_requires_a_universal_linked_executable() {
     use std::process::Command;
 
     let fixture = Fixture::new();
     let c = fixture.root.path().join("fixture.c");
-    fs::write(&c, "int fixture(void) { return 42; }\n").unwrap();
-    let objects = ["arm64", "x86_64"].map(|architecture| {
-        let object = fixture.root.path().join(format!("{architecture}.o"));
+    fs::write(&c, "int main(void) { return 0; }\n").unwrap();
+    let binary = fixture.executable();
+    let compile = |arguments: &[&str]| {
         assert!(
             Command::new("/usr/bin/clang")
-                .args(["-arch", architecture, "-c"])
+                .args(arguments)
                 .arg(&c)
                 .arg("-o")
-                .arg(&object)
+                .arg(&binary)
                 .status()
                 .unwrap()
                 .success()
         );
-        object
-    });
-    let binary = fixture.contents.join("MacOS/Kiseki");
-    fs::copy(&objects[0], &binary).unwrap();
-    assert!(
-        fixture
-            .verify(command::architectures)
-            .unwrap_err()
-            .contains("must contain arm64 and x86_64 slices")
-    );
-    assert!(
-        Command::new("/usr/bin/lipo")
-            .arg("-create")
-            .args(&objects)
-            .arg("-output")
-            .arg(&binary)
-            .status()
-            .unwrap()
-            .success()
-    );
-    assert_eq!(fixture.verify(command::architectures).unwrap(), "1.2.3");
+    };
+    compile(&["-arch", "arm64"]);
+    fixture.assert_rejected("Invalid installed executable");
+    compile(&["-arch", "arm64", "-arch", "x86_64", "-c"]);
+    fixture.assert_rejected("Invalid installed executable");
+    compile(&["-arch", "arm64", "-arch", "x86_64"]);
+    assert_eq!(fixture.verify().unwrap(), "1.2.3");
 }
 
 #[test]

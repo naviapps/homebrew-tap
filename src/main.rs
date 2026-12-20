@@ -133,7 +133,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
     let bundle = arguments
         .bundle
         .as_deref()
-        .map(|app| bundle::verify(app, &cask, command::architectures))
+        .map(|app| bundle::verify(app, &cask))
         .transpose()?;
     let image = arguments.dmg.as_deref().map(|path| release::LocalImage {
         path,
