@@ -71,20 +71,22 @@ Do not replace existing release assets. `brew livecheck --cask naviapps/tap/kise
 checks the latest stable release.
 
 Run the pinned checks from this checkout with mise, Homebrew and the macOS
-Xcode command-line tools:
+Xcode command-line tools.
 
 ```sh
 mise trust mise.toml
-mise install dprint actionlint shellcheck rust
 mise run check
 mise run lint:cask
 ```
 
-`check` runs formatting, workflow lint, Clippy and the verifier's fixture tests.
-To run just the Rust tests, use `cargo test --locked` from the repository root.
-Cargo uses the checked-in lockfile and downloads dependencies on first use.
-The verifier's tests cover the Ed25519 signature, disk image and enclosure metadata.
-Neither task needs the tap or Kiseki installed.
+If automatic tool installation is disabled in mise, run
+`mise install dprint actionlint shellcheck rust` before the checks.
+
+`check` runs formatting, workflow lint with ShellCheck, Clippy and the
+verifier's fixture tests. `lint:cask` checks the local cask file with Homebrew
+style. Both checks run without installing the tap or Kiseki. To run only the
+Rust fixture tests, use `cargo test --locked` from the repository root.
+
 The reusable checksum and appcast parsers and signature verifier live in the
 [`sparkle-release` Rust library](https://github.com/naviapps/sdk-tooling/tree/main/crates/sparkle-release).
 
