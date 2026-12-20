@@ -10,5 +10,5 @@ rust-version = "1.99.1"
 plist = { version = "1.10.1", default-features = false }
 serde_json = "1.0.154"
 sha2 = { version = "0.11.1", default-features = false }
-sparkle-release = { git = "https://github.com/naviapps/sdk-tooling.git", rev = "e09881308af54b9d33cbf72b3939e61f86a7ad5c" }
+sparkle-release = { git = "https://github.com/naviapps/sdk-tooling.git", rev = "4874bc0c8627378f914737234fbb2a06b94a4f48" }
 tempfile = "3.27.0"
