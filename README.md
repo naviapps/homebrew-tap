@@ -81,6 +81,7 @@ mise run lint:cask
 ```
 
 `check` runs formatting, workflow lint, Clippy and the verifier's fixture tests.
+To run just the Rust tests, use `cargo test --locked` from the repository root.
 Cargo uses the checked-in lockfile and downloads dependencies on first use.
 The verifier's tests cover the Ed25519 signature, disk image and enclosure metadata.
 Neither task needs the tap or Kiseki installed.
@@ -138,5 +139,5 @@ must preserve all fixtures. Zap must remove only the reviewed production paths.
 The verifier refuses existing or symlinked
 fixture destinations and never launches Kiseki. Do not run zap against an existing
 installation as a packaging test.
-This repository contains packaging metadata only. Its MIT license does not apply
-to the Kiseki application, which is covered by [its own terms](https://kisekiapp.com/terms).
+The MIT license covers this tap's packaging metadata and verification tool. See
+the [Kiseki terms](https://kisekiapp.com/terms) for the application.

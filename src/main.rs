@@ -14,6 +14,9 @@ mod command;
 mod pin;
 mod release;
 
+#[cfg(test)]
+const CASK_SOURCE: &str = include_str!("../Casks/kiseki.rb");
+
 const USAGE: &str = "Usage: kiseki-cask-release-checker [--dmg PATH [--sparkle-bundle PATH]] [--seed-cleanup-fixtures]\n\
        kiseki-cask-release-checker --pin X.Y.Z [--dmg PATH]\n\
        kiseki-cask-release-checker --cleanup-fixtures STAGE\n\n\

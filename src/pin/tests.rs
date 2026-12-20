@@ -2,8 +2,8 @@ use sha2::{Digest, Sha256};
 use sparkle_release::format_sha256;
 
 use super::*;
+use crate::CASK_SOURCE;
 
-const CASK: &str = include_str!("../../../../Casks/kiseki.rb");
 const VERSION: &str = "1.2.3";
 const RELEASE: &str = "https://github.com/naviapps/kiseki/releases/download/v1.2.3";
 const IMAGE: &[u8] = b"owned DMG fixture";
@@ -48,7 +48,7 @@ fn download<'a>(
 
 #[test]
 fn checked_in_cask_uses_the_supported_layout() {
-    assert!(cask_fields(CASK).is_some());
+    assert!(cask_fields(CASK_SOURCE).is_some());
 }
 
 #[test]

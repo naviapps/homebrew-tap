@@ -1,4 +1,5 @@
 use super::*;
+use crate::CASK_SOURCE;
 use serde_json::json;
 
 fn cask_entry(artifacts: Value) -> Value {
@@ -18,8 +19,7 @@ impl Fixture {
         let physical = directory.path().canonicalize().unwrap();
         let runner = physical.join("runner");
         fs::create_dir(&runner).unwrap();
-        let cask = include_str!("../../../../Casks/kiseki.rb");
-        let (_, zap) = cask.split_once("zap trash:").unwrap();
+        let (_, zap) = CASK_SOURCE.split_once("zap trash:").unwrap();
         let trash = zap
             .lines()
             .filter_map(|line| line.trim_start().strip_prefix('"')?.split('"').next())
