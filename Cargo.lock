@@ -307,7 +307,7 @@ dependencies = [
 [[package]]
 name = "sdk-macos-inspector"
 version = "0.1.0"
-source = "git+https://github.com/naviapps/rust-sdk-tooling.git?rev=d0dc1555b348ee02f7e3294b8e02d2bdd112bb1e#d0dc1555b348ee02f7e3294b8e02d2bdd112bb1e"
+source = "git+https://github.com/naviapps/rust-sdk-tooling.git?rev=874d4a391e895ca9983234cae0c63295d56fd68a#874d4a391e895ca9983234cae0c63295d56fd68a"
 
 [[package]]
 name = "semver"
