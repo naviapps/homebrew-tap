@@ -37,27 +37,21 @@ Review the diff, run the [local checks](#local-checks), and use
 ## Verify a published cask
 
 Run `brew tap naviapps/tap` if needed and
-`brew trust --cask naviapps/tap/kiseki` if Homebrew requires trust. Compare the
-cask with the checkout before passing Homebrew's metadata to the verifier.
+`brew trust --cask naviapps/tap/kiseki` if Homebrew requires trust.
 
 ```sh
-(
-  export HOMEBREW_NO_AUTO_UPDATE=1
-  cask=naviapps/tap/kiseki
-  tap_dir=$(brew --repository naviapps/tap) || exit
-  cmp Casks/kiseki.rb "$tap_dir/Casks/kiseki.rb" || exit
-  cask_info=$(brew info --json=v2 --cask "$cask") || exit
-  printf '%s\n' "$cask_info" | mise run cask:verify
-)
+mise run cask:verify-tapped
 ```
 
-This compares the cask's DMG URL and checksum with its exact release and
-verifies the versioned appcast. Use `brew livecheck --cask naviapps/tap/kiseki`
-to check for a newer stable release.
+The task compares the tapped cask with this checkout, then checks the DMG URL
+and checksum reported by Homebrew against the exact release and verifies the
+versioned appcast. Use `brew livecheck --cask naviapps/tap/kiseki` to check for a
+newer stable release.
 
 To verify the DMG's checksum and length too, append
-`-- --dmg /path/to/Kiseki.dmg` to `mise run cask:verify`. If you need a local copy
-of the disk image, audit the cask with Homebrew and use the printed cache path.
+`-- --dmg /path/to/Kiseki.dmg` to `mise run cask:verify-tapped`. If you need a
+local copy of the disk image, audit the cask with Homebrew and use the printed
+cache path.
 
 ```sh
 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_DEVELOPER=1 \

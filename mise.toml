@@ -21,6 +21,19 @@ description = "Verify the cask and its exact public release assets"
 raw_args = true
 run = "cargo run --quiet --locked --"
 
+[tasks."cask:verify-tapped"]
+description = "Verify the tapped cask against this checkout and its public release"
+raw_args = true
+env.HOMEBREW_NO_AUTO_UPDATE = "1"
+run = '''
+#!/bin/sh
+set -eu
+tap_dir=$(brew --repository naviapps/tap)
+cmp Casks/kiseki.rb "$tap_dir/Casks/kiseki.rb"
+cask_info=$(brew info --json=v2 --cask naviapps/tap/kiseki)
+printf '%s\n' "$cask_info" | mise run cask:verify -- "$@"
+'''
+
 [tasks."cask:pin"]
 description = "Update the cask from an exact verified stable Kiseki release"
 raw_args = true
