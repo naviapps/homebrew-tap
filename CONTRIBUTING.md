@@ -3,8 +3,9 @@
 ## Local checks
 
 Work from the tap checkout on macOS with mise, Homebrew, and the Xcode command-line
-tools. Run `mise trust mise.toml` once. If mise tool auto-installation is disabled,
-run `mise install dprint actionlint shellcheck rust` before the checks.
+tools. Run `mise trust mise.toml` once. `mise install` prepares Rust for the
+release commands. If mise tool auto-installation is disabled, run
+`mise install --include-task-tools` to also prepare the check and format tools.
 
 ```sh
 mise run check

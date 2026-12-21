@@ -1,20 +1,23 @@
 [settings]
 idiomatic_version_file_enable_tools = ["rust"]
 
-[tools]
-dprint = "0.67.1"
-actionlint = "1.7.12"
-shellcheck = "0.12.0"
+[vars]
+dprint_version = "0.67.1"
 
 [tasks.check]
 description = "Check formatting and workflows and test the release verifier"
 run = [
   "dprint check",
-  'shellcheck="$(mise which shellcheck)" && actionlint "-shellcheck=$shellcheck"',
+  'shellcheck="$(command -v shellcheck)" && actionlint "-shellcheck=$shellcheck"',
   "cargo fmt --check",
   "cargo clippy --locked --all-targets -- -D warnings",
   "cargo test --locked",
 ]
+
+[tasks.check.tools]
+actionlint = "1.7.12"
+dprint = "{{ vars.dprint_version }}"
+shellcheck = "0.12.0"
 
 [tasks."cask:verify"]
 description = "Verify the cask and its exact public release assets"
@@ -47,6 +50,7 @@ run = "brew style ./Casks/kiseki.rb"
 
 [tasks.format]
 description = "Format owned Markdown, JSON, TOML, YAML, and Rust"
+tools.dprint = "{{ vars.dprint_version }}"
 run = [
   "dprint fmt",
   "cargo fmt",
