@@ -81,7 +81,7 @@ Sparkle signature over the DMG.
 The workflow uses `--seed-cleanup-fixtures` after release verification and
 `--cleanup-fixtures verify-uninstall` and `--cleanup-fixtures verify-zap` after
 each removal. Ordinary uninstall must preserve every fixture. Zap must trash
-only the [reviewed production paths](src/cleanup.rs), preserving QA paths and
+only the [reviewed production paths](src/cleanup_fixtures.rs), preserving QA paths and
 exported presets. Run cleanup tests on the disposable runner. Review suggestions
 from `brew generate-zap naviapps/tap/kiseki` against the app's actual storage
 and use explicit production paths that leave shared directories and the
