@@ -8,14 +8,14 @@ dprint_version = "0.67.1"
 description = "Check formatting and workflows and test the release verifier"
 run = [
   "dprint check",
-  'shellcheck="$(command -v shellcheck)" && actionlint "-shellcheck=$shellcheck"',
+  'shellcheck="$(command -v shellcheck)" && arbitre --profile=correctness --no-online --config-file /dev/null --shellcheck="$shellcheck" --pyflakes=',
   "cargo fmt --check",
   "cargo clippy --locked --all-targets -- -D warnings",
   "cargo test --locked",
 ]
 
 [tasks.check.tools]
-actionlint = "1.7.12"
+"github:jdx/arbitre" = "3.1.0"
 dprint = "{{ vars.dprint_version }}"
 shellcheck = "0.12.0"
 
