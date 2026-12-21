@@ -1,4 +1,4 @@
-use sdk_macos_inspector::verify_universal_executable;
+use sdk_macos_artifacts::verify_universal_executable;
 use std::{fs::File, io::BufReader, path::Path};
 
 use crate::release::{VersionedCask, decimal};

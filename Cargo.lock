@@ -185,7 +185,7 @@ name = "kiseki-cask-release-checker"
 version = "0.1.0"
 dependencies = [
  "plist",
- "sdk-macos-inspector",
+ "sdk-macos-artifacts",
  "serde_json",
  "sha2",
  "sparkle-release",
@@ -305,9 +305,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "sdk-macos-inspector"
+name = "sdk-macos-artifacts"
 version = "0.1.0"
-source = "git+https://github.com/naviapps/rust-sdk-tooling.git?rev=874d4a391e895ca9983234cae0c63295d56fd68a#874d4a391e895ca9983234cae0c63295d56fd68a"
+source = "git+https://github.com/naviapps/rust-sdk-tooling.git?rev=b9685dd7a5e5b7df4f07714246fb1de773ec94f7#b9685dd7a5e5b7df4f07714246fb1de773ec94f7"
 
 [[package]]
 name = "semver"
