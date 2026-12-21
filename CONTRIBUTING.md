@@ -47,8 +47,12 @@ mise run cask:verify-tapped
 
 The task compares the tapped cask with this checkout, then checks the DMG URL
 and checksum reported by Homebrew against the exact release and verifies the
-versioned appcast. Use `brew livecheck --cask naviapps/tap/kiseki` to check for a
-newer stable release.
+versioned appcast. The task disables Homebrew's automatic update. If the cask
+files differ, confirm this checkout contains the current published cask, run
+`brew update` to refresh the installed tap, and rerun the task.
+
+Use `brew livecheck --cask naviapps/tap/kiseki` to check for a newer stable
+release.
 
 To verify the DMG's checksum and length too, append
 `-- --dmg /path/to/Kiseki.dmg` to `mise run cask:verify-tapped`. If you need a
