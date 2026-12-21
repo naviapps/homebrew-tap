@@ -16,7 +16,7 @@ mise run lint:cask
 Clippy, and Rust fixture tests.
 `lint:cask` checks the local cask's Homebrew style. Both run without installing
 the tap or Kiseki. Use `mise run format` to format the checkout, or
-`cargo test --locked` to run just the verifier tests.
+`mise exec -- cargo test --locked` to run just the verifier tests.
 
 ## Pin a stable release
 
