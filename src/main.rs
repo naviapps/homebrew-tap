@@ -9,10 +9,10 @@ use std::{
 };
 
 mod bundle;
-mod cleanup;
-mod command;
+mod cleanup_fixtures;
 mod pin;
 mod release;
+mod release_download;
 
 #[cfg(test)]
 const CASK_SOURCE: &str = include_str!("../Casks/kiseki.rb");
@@ -41,7 +41,7 @@ enum Invocation {
         version: String,
         dmg: Option<PathBuf>,
     },
-    Cleanup(cleanup::Stage),
+    Cleanup(cleanup_fixtures::Stage),
 }
 
 fn parse_arguments(
@@ -71,7 +71,10 @@ fn parse_arguments(
         .next_if(|argument| argument == "--cleanup-fixtures")
         .is_some()
     {
-        let stage = args.next().as_deref().and_then(cleanup::Stage::parse);
+        let stage = args
+            .next()
+            .as_deref()
+            .and_then(cleanup_fixtures::Stage::parse);
         return match (stage, args.next()) {
             (Some(stage), None) => Ok(Invocation::Cleanup(stage)),
             _ => Err("--cleanup-fixtures requires one stage".into()),
@@ -127,7 +130,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
     let cask = release::VersionedCask::read(&info)?;
     let cleanup = arguments
         .seed_cleanup_fixtures
-        .then(|| cleanup::FixturePaths::for_seed(cask.entry))
+        .then(|| cleanup_fixtures::FixturePaths::for_seed(cask.entry))
         .transpose()?;
     let version = cask.version;
     let bundle = arguments
@@ -144,7 +147,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
     } else {
         ""
     };
-    let digest = release::verify(cask, image, command::download)?;
+    let digest = release::verify(cask, image, release_download::download)?;
     println!("Verified Kiseki {version} cask{artifact} against published SHA256SUMS ({digest}).");
     println!(
         "Verified published {} checksum and release metadata.",
@@ -174,7 +177,7 @@ fn finish(result: Result<(), String>) -> ExitCode {
 
 fn pin_cask(version: &str, dmg: Option<&Path>) -> Result<(), String> {
     let path = Path::new("Casks/kiseki.rb");
-    if pin::update(path, version, dmg, command::download)? {
+    if pin::update(path, version, dmg, release_download::download)? {
         println!("Updated {} to Kiseki {version}.", path.display());
     } else {
         println!("{} already pins verified Kiseki {version}.", path.display());
@@ -187,7 +190,7 @@ fn main() -> ExitCode {
     match parse_arguments(args) {
         Ok(Invocation::VerifyRelease(arguments)) => finish(run(arguments)),
         Ok(Invocation::Pin { version, dmg }) => finish(pin_cask(&version, dmg.as_deref())),
-        Ok(Invocation::Cleanup(stage)) => finish(cleanup::run(stage)),
+        Ok(Invocation::Cleanup(stage)) => finish(cleanup_fixtures::run(stage)),
         Ok(Invocation::Help) => {
             println!("{USAGE}");
             ExitCode::SUCCESS
