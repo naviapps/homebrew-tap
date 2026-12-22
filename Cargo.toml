@@ -7,9 +7,9 @@ publish = false
 rust-version = "1.99.1"
 
 [dependencies]
-plist = { version = "1.10.1", default-features = false }
-sdk-macos-artifacts = { git = "https://github.com/naviapps/rust-sdk-tooling.git", rev = "b9685dd7a5e5b7df4f07714246fb1de773ec94f7" }
-serde_json = "1.0.154"
-sha2 = { version = "0.11.1", default-features = false }
-sparkle-release = { git = "https://github.com/naviapps/kiseki.git", rev = "10131e3500df6f8346bbed2e362c87b30f7fe6e2" }
-tempfile = "3.27.0"
+plist = { version = "1.10", default-features = false }
+sdk-macos-artifacts = { git = "https://github.com/naviapps/rust-sdk-tooling.git", rev = "63c0c60dbe3569a20a30666aaafb151b8b0a4402" }
+serde_json = "1"
+sha2 = { version = "0.11", default-features = false }
+sparkle-release = { git = "https://github.com/naviapps/kiseki.git", rev = "fdec4c34eb01f8967a846f87afa8a1d87ab22bff" }
+tempfile = "3"
