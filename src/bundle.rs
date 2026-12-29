@@ -40,19 +40,13 @@ impl Metadata {
 }
 
 fn macos_version(value: Option<&str>) -> Result<[u32; 3], String> {
-    let mut components = value.ok_or(INVALID_MINIMUM)?.split('.');
     let mut normalized = [0; 3];
-    for part in &mut normalized {
-        let Some(component) = components.next() else {
-            break;
-        };
+    for (index, component) in value.ok_or(INVALID_MINIMUM)?.split('.').enumerate() {
         if !decimal(component) {
             return Err(INVALID_MINIMUM.into());
         }
-        *part = component.parse().map_err(|_| INVALID_MINIMUM)?;
-    }
-    if components.next().is_some() {
-        return Err(INVALID_MINIMUM.into());
+        *normalized.get_mut(index).ok_or(INVALID_MINIMUM)? =
+            component.parse().map_err(|_| INVALID_MINIMUM)?;
     }
     Ok(normalized)
 }

@@ -2,21 +2,18 @@
 
 ## Local checks
 
-Work from the tap checkout on macOS with mise, Homebrew, and the Xcode command-line
-tools. Run `mise trust mise.toml` once. `mise install` prepares Rust for the
-release commands. If mise tool auto-installation is disabled, run
-`mise install --include-task-tools` to also prepare the check and format tools.
+On macOS, install mise, Homebrew and the Xcode command-line tools. Review
+`mise.toml`, then run from this checkout:
 
 ```sh
+mise trust mise.toml
+mise install --include-task-tools
 mise run check
 mise run lint:cask
 ```
 
-`check` covers formatting, offline workflow lint with Arbitre and ShellCheck,
-Clippy, and Rust fixture tests.
-`lint:cask` checks the local cask's Homebrew style. Both run without installing
-the tap or Kiseki. Use `mise run format` to format the checkout, or
-`mise exec -- cargo test --locked` to run just the verifier tests.
+These check formatting, workflows, Clippy, verifier fixtures and cask style
+without installing the tap or app. Use `mise run format` to apply formatting.
 
 ## Pin a stable release
 
@@ -72,17 +69,12 @@ app from the same release after verifying its macOS code signature. Run
 
 ## Cask CI
 
-The [Cask workflow](.github/workflows/cask.yml) audits the proposed checkout on a
-disposable GitHub-hosted macOS runner. It checks DMG notarization and Gatekeeper
-acceptance, installs into a temporary app directory with checksum enforcement,
-and verifies the installed bundle's code signature, Gatekeeper acceptance, and
-Sparkle signature over the DMG.
+The [Cask workflow](.github/workflows/cask.yml) runs on a disposable macOS host.
+It audits the checkout, verifies the DMG and installed app (checksum, signatures,
+notarization and Gatekeeper), then checks removal with isolated fixtures.
 
-The workflow uses `--seed-cleanup-fixtures` after release verification and
-`--cleanup-fixtures verify-uninstall` and `--cleanup-fixtures verify-zap` after
-each removal. Ordinary uninstall must preserve every fixture. Zap must trash
-only the [reviewed production paths](src/cleanup_fixtures.rs), preserving QA paths and
-exported presets. Run cleanup tests on the disposable runner. Review suggestions
-from `brew generate-zap naviapps/tap/kiseki` against the app's actual storage
-and use explicit production paths that leave shared directories and the
-Keychain intact.
+Run cleanup checks only on a disposable runner. Ordinary uninstall must keep
+every fixture. Zap must trash only the
+[reviewed production paths](src/cleanup_fixtures.rs). Review `brew generate-zap`
+suggestions against actual app storage. Preserve QA data, exported presets,
+shared directories and the Keychain.
