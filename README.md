@@ -15,9 +15,11 @@ If Homebrew asks you to trust the cask, run `brew trust --cask naviapps/tap/kise
 and retry. Homebrew installs the signed and notarized disk image from the
 [Kiseki releases page](https://github.com/naviapps/kiseki/releases).
 
-Open Kiseki from Applications and follow the in-app setup for gesture
-recognition. To switch from a manual install, quit Kiseki and remove only the
-existing app bundle before running the install command.
+To switch from a manual install, quit Kiseki and remove only the existing app
+bundle before running the install command.
+
+Open Kiseki from Applications, [set up gesture permissions](https://kisekiapp.com/getting-started#permissions)
+and [try your first gesture](https://kisekiapp.com/getting-started#first-action).
 
 ## Verify the installation
 
