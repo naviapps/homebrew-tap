@@ -30,7 +30,7 @@ fn feed() -> String {
         r#"<rss xmlns:s="{SPARKLE}"><channel><item>
 <s:version>42</s:version>
 <s:shortVersionString>{VERSION}</s:shortVersionString>
-<enclosure url="{URL}" length="{}" s:edSignature="fixture"/>
+<enclosure url="{URL}" length="{}" s:edSignature="{SIGNATURE}"/>
 </item></channel></rss>"#,
         IMAGE.len()
     )
@@ -227,10 +227,7 @@ fn appcast_validates_exact_structure_namespace_and_metadata() {
     let feed = feed();
     for (xml, expected) in [
         ("<rss".into(), "Malformed appcast XML"),
-        (
-            format!("<!-- <!DOCTYPE rss> -->{feed}"),
-            "document type declaration",
-        ),
+        (format!("<!DOCTYPE rss>{feed}"), "Malformed appcast XML"),
         (
             feed.replace("<rss ", "<rss xmlns=\"https://example.invalid\" "),
             "one RSS channel",
@@ -246,13 +243,21 @@ fn appcast_validates_exact_structure_namespace_and_metadata() {
         (feed.replace(">1.2.3<", ">1.2.4<"), "marketing version"),
         (
             feed.replace(SPARKLE, "https://example.invalid"),
-            "marketing version",
+            "numeric Sparkle build number",
         ),
         (
             feed.replace(">42<", "> 42<"),
             "numeric Sparkle build number",
         ),
         (feed.replace(">42<", ">0<"), "numeric Sparkle build number"),
+        (
+            feed.replace(">42<", ">042<"),
+            "numeric Sparkle build number",
+        ),
+        (
+            feed.replace(">42<", ">4.2<"),
+            "numeric Sparkle build number",
+        ),
         (
             feed.replace("<s:version>", "<s:version>8</s:version><s:version>"),
             "numeric Sparkle build number",
@@ -273,13 +278,14 @@ fn appcast_validates_exact_structure_namespace_and_metadata() {
             "expected artifact URL",
         ),
         (
-            feed.replace(" s:edSignature=\"fixture\"", ""),
+            feed.replace(&format!(" s:edSignature=\"{SIGNATURE}\""), ""),
             "signature metadata",
         ),
         (
-            feed.replace(" s:edSignature=\"fixture\"", " edSignature=\"fixture\""),
+            feed.replace(" s:edSignature=", " edSignature="),
             "signature metadata",
         ),
+        (feed.replace(SIGNATURE, "fixture"), "signature metadata"),
         (
             feed.replace(&format!("length=\"{}\"", IMAGE.len()), "length=\"0\""),
             "positive artifact length",
@@ -322,7 +328,7 @@ fn appcast_enforces_unambiguous_utf8_text() {
             "numeric Sparkle build number",
         ),
         (
-            feed.replace("s:edSignature=\"fixture\"", "s:edSignature=\" fixture \""),
+            feed.replace(SIGNATURE, &format!(" {SIGNATURE} ")),
             "Sparkle signature metadata",
         ),
     ] {
@@ -347,12 +353,7 @@ fn verified_bundle_provides_the_public_key_for_the_image() {
     let digest = format_sha256(&Sha256::digest(b"r").into());
     let mut info = cask_info();
     info["casks"][0]["sha256"] = json!(digest);
-    let xml = feed()
-        .replace(&format!("length=\"{}\"", IMAGE.len()), "length=\"1\"")
-        .replace(
-            "s:edSignature=\"fixture\"",
-            &format!("s:edSignature=\"{SIGNATURE}\""),
-        );
+    let xml = feed().replace(&format!("length=\"{}\"", IMAGE.len()), "length=\"1\"");
     let appcast_digest = format_sha256(&Sha256::digest(xml.as_bytes()).into());
     let manifest = format!("{digest}  {DMG}\n{appcast_digest}  {APPCAST}\n");
     let plist = bundle.join("Contents/Info.plist");
@@ -422,7 +423,7 @@ fn local_dmg_and_optional_signature_use_the_verified_release() {
         ),
         "Local DMG length differs",
     );
-    fs::write(&dmg, b"different bytes").unwrap();
+    fs::write(&dmg, b"other DMG fixture").unwrap();
     let mut calls = Vec::new();
     check_error(
         verify(

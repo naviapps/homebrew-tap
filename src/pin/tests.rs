@@ -10,6 +10,8 @@ const IMAGE: &[u8] = b"owned DMG fixture";
 const IMAGE_DIGEST: &str = "d380130e372cd3c980076117a5f81044950bb72e73bfcc42144a02a45d6951d8";
 const OLD_VERSION: &str = "1.1.0";
 const OLD_DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const SIGNATURE: &str =
+    "kqAJqfDUyrhyDoILX2QlQKKye1QWUD+Ps3YiI+vbadoIWsHkPhWZbkWPNhPQ8R2MOHsurrQwKu6wDSkWErsMAA==";
 
 fn cask(version: &str, digest: &str) -> String {
     format!(
@@ -24,7 +26,7 @@ fn appcast(version: &str, length: usize) -> String {
         r#"<rss xmlns:s="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item>
 <s:version>42</s:version>
 <s:shortVersionString>{version}</s:shortVersionString>
-<enclosure url="{RELEASE}/Kiseki.dmg" length="{length}" s:edSignature="fixture"/>
+<enclosure url="{RELEASE}/Kiseki.dmg" length="{length}" s:edSignature="{SIGNATURE}"/>
 </item></channel></rss>"#
     )
 }

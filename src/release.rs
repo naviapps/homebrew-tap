@@ -139,6 +139,11 @@ pub(crate) fn verify_release(
     }
     let enclosure = Enclosure::parse(&contents, version, &dmg_url(version))
         .map_err(|error| format!("Could not verify published {APPCAST}: {error}"))?;
+    if !positive_decimal(enclosure.build()) {
+        return Err(format!(
+            "Could not verify published {APPCAST}: Appcast must contain one numeric Sparkle build number"
+        ));
+    }
     if let Some(image) = image {
         let key = image
             .bundle
@@ -146,16 +151,18 @@ pub(crate) fn verify_release(
             .transpose()?;
         let file = File::open(image.path)
             .map_err(|error| image_error(image.path, ArtifactError::Read(error)))?;
-        enclosure
-            .verify_artifact(file, Some(&digest), key)
-            .map_err(|error| {
-                let error = image_error(image.path, error);
-                if key.is_some() {
-                    format!("Sparkle update signature verification failed: {error}")
-                } else {
-                    error
-                }
-            })?;
+        match key {
+            Some(key) => enclosure.verify_signed_artifact(file, key, Some(&digest)),
+            None => enclosure.verify_checksum(file, &digest),
+        }
+        .map_err(|error| {
+            let error = image_error(image.path, error);
+            if key.is_some() {
+                format!("Sparkle update signature verification failed: {error}")
+            } else {
+                error
+            }
+        })?;
     }
     Ok(digest)
 }
