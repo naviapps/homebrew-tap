@@ -21,7 +21,12 @@ pub(crate) struct VersionedCask<'a> {
 
 impl<'a> VersionedCask<'a> {
     pub(crate) fn read(info: &'a Value) -> Result<Self, String> {
-        let entry = cask_entry(info)?;
+        let Some([entry @ Value::Object(_)]) = info["casks"].as_array().map(Vec::as_slice) else {
+            return Err("Expected one Homebrew cask in brew info JSON".into());
+        };
+        if entry["full_token"].as_str() != Some("naviapps/tap/kiseki") {
+            return Err("Expected the naviapps/tap/kiseki cask".into());
+        }
         let version = entry["version"]
             .as_str()
             .filter(|text| version_number(text))
@@ -48,16 +53,6 @@ pub(crate) fn version_number(text: &str) -> bool {
 
 fn positive_decimal(text: &str) -> bool {
     !text.starts_with('0') && decimal(text)
-}
-
-fn cask_entry(info: &Value) -> Result<&Value, String> {
-    let Some([entry @ Value::Object(_)]) = info["casks"].as_array().map(Vec::as_slice) else {
-        return Err("Expected one Homebrew cask in brew info JSON".into());
-    };
-    if entry["full_token"].as_str() != Some("naviapps/tap/kiseki") {
-        return Err("Expected the naviapps/tap/kiseki cask".into());
-    }
-    Ok(entry)
 }
 
 fn manifest_digests(contents: &[u8]) -> Result<([u8; 32], [u8; 32]), String> {

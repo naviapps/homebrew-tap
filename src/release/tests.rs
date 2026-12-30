@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::json;
-use std::{fmt::Write as _, fs, mem};
+use std::{fmt::Write as _, fs};
 
 const SPARKLE: &str = "http://www.andymatuschak.org/xml-namespaces/sparkle";
 const VERSION: &str = "1.2.3";
@@ -45,35 +45,25 @@ fn manifest(feed: Option<&[u8]>) -> Vec<u8> {
     manifest.into_bytes()
 }
 
-fn fetch(
-    calls: &mut Vec<&'static str>,
-    mut manifest: Vec<u8>,
-    mut feed: Vec<u8>,
-) -> impl FnMut(&str, &str, usize) -> Result<Vec<u8>, String> {
-    move |release, name, limit| {
-        assert_eq!(release, RELEASE);
-        let (asset, expected_limit, contents) = match name {
-            MANIFEST => (MANIFEST, 64 * 1024, &mut manifest),
-            APPCAST => (APPCAST, 1024 * 1024, &mut feed),
-            _ => panic!("unexpected asset: {name}"),
-        };
-        assert_eq!(limit, expected_limit);
-        assert!(!calls.contains(&asset), "repeated download: {name}");
-        calls.push(asset);
-        Ok(mem::take(contents))
-    }
-}
-
-fn no_download(_: &str, _: &str, _: usize) -> Result<Vec<u8>, String> {
-    panic!("unexpected download");
-}
-
 fn verify(
     info: &Value,
     image: Option<LocalImage<'_>>,
-    download: impl FnMut(&str, &str, usize) -> Result<Vec<u8>, String>,
+    checksums: Option<Vec<u8>>,
+    feed: Option<Vec<u8>>,
 ) -> Result<String, String> {
-    super::verify(VersionedCask::read(info)?, image, download)
+    let mut assets = checksums
+        .into_iter()
+        .map(|data| (MANIFEST, 64 * 1024, data))
+        .chain(feed.map(|data| (APPCAST, 1024 * 1024, data)));
+    let result = VersionedCask::read(info).and_then(|cask| {
+        super::verify(cask, image, |release, name, limit| {
+            let (asset, size_limit, data) = assets.next().expect("unexpected download");
+            assert_eq!((release, name, limit), (RELEASE, asset, size_limit));
+            Ok(data)
+        })
+    });
+    assert!(assets.next().is_none(), "missing download");
+    result
 }
 
 fn check_error<T>(result: Result<T, String>, expected: &str) {
@@ -113,7 +103,7 @@ fn unbound_and_ambiguous_casks_fail_before_downloading() {
     ] {
         let mut info = cask_info();
         info["casks"][0][key] = json!(value);
-        check_error(verify(&info, None, no_download), expected);
+        check_error(verify(&info, None, None, None), expected);
     }
     for info in [
         json!(null),
@@ -122,7 +112,7 @@ fn unbound_and_ambiguous_casks_fail_before_downloading() {
         json!({"casks":["kiseki"]}),
         json!({"casks":[cask_info()["casks"][0], cask_info()["casks"][0]]}),
     ] {
-        check_error(verify(&info, None, no_download), "one Homebrew cask");
+        check_error(verify(&info, None, None, None), "one Homebrew cask");
     }
 }
 
@@ -130,10 +120,8 @@ fn unbound_and_ambiguous_casks_fail_before_downloading() {
 fn verifies_the_versioned_appcast_without_a_local_image() {
     let info = cask_info();
     let feed = feed().into_bytes();
-    let mut calls = Vec::new();
-    let actual = verify(&info, None, fetch(&mut calls, manifest(Some(&feed)), feed)).unwrap();
+    let actual = verify(&info, None, Some(manifest(Some(&feed))), Some(feed)).unwrap();
     assert_eq!(actual, DIGEST);
-    assert_eq!(calls, [MANIFEST, APPCAST]);
 }
 
 #[test]
@@ -142,15 +130,8 @@ fn verifies_published_manifests_with_unordered_entries_and_crlf() {
     let appcast_digest = format_sha256(&Sha256::digest(&feed).into());
     let checksums =
         format!("{appcast_digest}  {APPCAST}\r\n{DIGEST}  release notes\r\n{DIGEST}  {DMG}");
-    let mut calls = Vec::new();
-    let actual = verify(
-        &cask_info(),
-        None,
-        fetch(&mut calls, checksums.into_bytes(), feed),
-    )
-    .unwrap();
+    let actual = verify(&cask_info(), None, Some(checksums.into_bytes()), Some(feed)).unwrap();
     assert_eq!(actual, DIGEST);
-    assert_eq!(calls, [MANIFEST, APPCAST]);
 }
 
 #[test]
@@ -189,12 +170,7 @@ fn manifest_requires_one_well_formed_entry_per_release_asset() {
             "Cask checksum differs",
         ),
     ] {
-        let mut calls = Vec::new();
-        check_error(
-            verify(&cask_info(), None, fetch(&mut calls, contents, Vec::new())),
-            expected,
-        );
-        assert_eq!(calls, [MANIFEST]);
+        check_error(verify(&cask_info(), None, Some(contents), None), expected);
     }
     for invalid in [
         format!("{DIGEST}\tKiseki.dmg\n"),
@@ -205,12 +181,10 @@ fn manifest_requires_one_well_formed_entry_per_release_asset() {
 }
 
 fn reject_appcast(manifest: Vec<u8>, xml: Vec<u8>, expected: &str) {
-    let mut calls = Vec::new();
     check_error(
-        verify(&cask_info(), None, fetch(&mut calls, manifest, xml)),
+        verify(&cask_info(), None, Some(manifest), Some(xml)),
         expected,
     );
-    assert_eq!(calls, [MANIFEST, APPCAST]);
 }
 
 #[test]
@@ -376,20 +350,15 @@ fn verified_bundle_provides_the_public_key_for_the_image() {
         let cask = VersionedCask::read(&info).unwrap();
         let metadata = crate::bundle::verify(&bundle, &cask).unwrap();
         fs::remove_file(&plist).unwrap();
-        let mut calls = Vec::new();
         let result = verify(
             &info,
             Some(LocalImage {
                 path: &dmg,
                 bundle: Some(&metadata),
             }),
-            fetch(
-                &mut calls,
-                manifest.as_bytes().to_vec(),
-                xml.as_bytes().to_vec(),
-            ),
+            Some(manifest.as_bytes().to_vec()),
+            Some(xml.as_bytes().to_vec()),
         );
-        assert_eq!(calls, [MANIFEST, APPCAST]);
         if candidate == PUBLIC_KEY {
             assert!(result.is_ok());
         } else {
@@ -407,7 +376,6 @@ fn local_dmg_and_optional_signature_use_the_verified_release() {
     let feed = feed();
 
     let wrong_size = feed.replace(&format!("length=\"{}\"", IMAGE.len()), "length=\"1\"");
-    let mut calls = Vec::new();
     check_error(
         verify(
             &info,
@@ -415,16 +383,12 @@ fn local_dmg_and_optional_signature_use_the_verified_release() {
                 path: &dmg,
                 bundle: None,
             }),
-            fetch(
-                &mut calls,
-                manifest(Some(wrong_size.as_bytes())),
-                wrong_size.into_bytes(),
-            ),
+            Some(manifest(Some(wrong_size.as_bytes()))),
+            Some(wrong_size.into_bytes()),
         ),
         "Local DMG length differs",
     );
     fs::write(&dmg, b"other DMG fixture").unwrap();
-    let mut calls = Vec::new();
     check_error(
         verify(
             &info,
@@ -432,13 +396,9 @@ fn local_dmg_and_optional_signature_use_the_verified_release() {
                 path: &dmg,
                 bundle: None,
             }),
-            fetch(
-                &mut calls,
-                manifest(Some(feed.as_bytes())),
-                feed.into_bytes(),
-            ),
+            Some(manifest(Some(feed.as_bytes()))),
+            Some(feed.into_bytes()),
         ),
         "Local DMG checksum differs",
     );
-    assert_eq!(calls, [MANIFEST, APPCAST]);
 }
