@@ -10,6 +10,7 @@ use std::{
 
 mod bundle;
 mod cleanup_fixtures;
+mod macho;
 mod pin;
 mod release;
 mod release_download;

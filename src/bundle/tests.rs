@@ -203,14 +203,12 @@ fn rejects_invalid_minimum_version_components() {
 fn rejects_missing_or_invalid_declared_executable() {
     let fixture = Fixture::new();
     let binary = fixture.executable();
-    fs::write(
-        binary.with_file_name("Other"),
-        universal_executable_fixture(),
-    )
-    .unwrap();
+    let mut image = universal_executable_fixture();
+    fs::write(binary.with_file_name("Other"), &image).unwrap();
     fixture.assert_rejected("bundle executable is missing");
-    fs::write(&binary, b"invalid executable fixture").unwrap();
-    fixture.assert_rejected("Invalid installed executable");
+    image[80..84].fill(0); // Corrupt only the x86_64 Mach-O magic.
+    fs::write(&binary, image).unwrap();
+    fixture.assert_rejected("x86_64: Expected a 64-bit Mach-O executable");
 }
 
 #[test]

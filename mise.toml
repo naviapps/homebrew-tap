@@ -2,7 +2,7 @@
 idiomatic_version_file_enable_tools = ["rust"]
 
 [vars]
-dprint_version = "0.67.1"
+dprint_version = "0.67.2"
 
 [tasks.check]
 description = "Check formatting and workflows and test the release verifier"

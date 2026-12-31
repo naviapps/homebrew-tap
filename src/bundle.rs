@@ -1,7 +1,9 @@
-use sdk_macos_artifacts::verify_universal_executable;
 use std::{fs::File, io::BufReader, path::Path};
 
-use crate::release::{VersionedCask, decimal};
+use crate::{
+    macho::verify_universal_executable,
+    release::{VersionedCask, decimal},
+};
 
 const UPDATE_FEED: &str = "https://github.com/naviapps/kiseki/releases/latest/download/appcast.xml";
 const INVALID_MINIMUM: &str = "Expected a macOS version with one to three numeric components";

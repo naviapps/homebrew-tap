@@ -184,8 +184,8 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 name = "kiseki-cask-release-checker"
 version = "0.1.0"
 dependencies = [
+ "object",
  "plist",
- "sdk-macos-artifacts",
  "serde_json",
  "sha2",
  "sparkle-release",
@@ -215,6 +215,15 @@ name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
+
+[[package]]
+name = "object"
+version = "0.41.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "61d294bc254b94d6535104c15fed6c315463ff2fd097f2c8ee4786c70431001b"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "once_cell"
@@ -303,11 +312,6 @@ dependencies = [
  "linux-raw-sys",
  "windows-sys 0.101.0",
 ]
-
-[[package]]
-name = "sdk-macos-artifacts"
-version = "0.1.0"
-source = "git+https://github.com/naviapps/rust-sdk-tooling.git?rev=63c0c60dbe3569a20a30666aaafb151b8b0a4402#63c0c60dbe3569a20a30666aaafb151b8b0a4402"
 
 [[package]]
 name = "semver"
