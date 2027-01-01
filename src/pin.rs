@@ -1,4 +1,3 @@
-use sparkle_release::parse_sha256;
 use std::{
     fs::{self, Permissions},
     io::{self, Write},
@@ -41,7 +40,7 @@ fn cask_fields(source: &str) -> Option<(Range<usize>, Range<usize>)> {
     let checksum = cask_field(source, "sha256")?;
     let url = cask_field(source, "url")?;
     if !release::version_number(&source[version.clone()])
-        || parse_sha256(&source[checksum.clone()]).is_none()
+        || !release::is_sha256(&source[checksum.clone()])
         || source[url] != release::dmg_url("#{version}")
         || version.end > checksum.start
     {

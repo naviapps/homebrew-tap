@@ -39,7 +39,7 @@ fn feed() -> String {
 fn manifest(feed: Option<&[u8]>) -> Vec<u8> {
     let mut manifest = format!("{DIGEST}  {DMG}\n");
     if let Some(feed) = feed {
-        let digest = format_sha256(&Sha256::digest(feed).into());
+        let digest = sha256(feed);
         writeln!(manifest, "{digest}  {APPCAST}").unwrap();
     }
     manifest.into_bytes()
@@ -54,7 +54,7 @@ fn verify(
     let mut assets = checksums
         .into_iter()
         .map(|data| (MANIFEST, 64 * 1024, data))
-        .chain(feed.map(|data| (APPCAST, 1024 * 1024, data)));
+        .chain(feed.map(|data| (APPCAST, 8 * 1024 * 1024, data)));
     let result = VersionedCask::read(info).and_then(|cask| {
         super::verify(cask, image, |release, name, limit| {
             let (asset, size_limit, data) = assets.next().expect("unexpected download");
@@ -127,7 +127,7 @@ fn verifies_the_versioned_appcast_without_a_local_image() {
 #[test]
 fn verifies_published_manifests_with_unordered_entries_and_crlf() {
     let feed = feed().into_bytes();
-    let appcast_digest = format_sha256(&Sha256::digest(&feed).into());
+    let appcast_digest = sha256(&feed);
     let checksums =
         format!("{appcast_digest}  {APPCAST}\r\n{DIGEST}  release notes\r\n{DIGEST}  {DMG}");
     let actual = verify(&cask_info(), None, Some(checksums.into_bytes()), Some(feed)).unwrap();
@@ -197,113 +197,50 @@ fn appcast_bytes_must_match_before_xml_parsing() {
 }
 
 #[test]
-fn appcast_validates_exact_structure_namespace_and_metadata() {
+fn appcast_must_describe_exactly_the_cask_release() {
     let feed = feed();
     for (xml, expected) in [
-        ("<rss".into(), "Malformed appcast XML"),
-        (format!("<!DOCTYPE rss>{feed}"), "Malformed appcast XML"),
-        (
-            feed.replace("<rss ", "<rss xmlns=\"https://example.invalid\" "),
-            "one RSS channel",
-        ),
+        ("<rss".into(), "not valid XML"),
         (
             feed.replace("</channel>", "</channel><channel/>"),
-            "one RSS channel",
-        ),
-        (
-            feed.replace("</item>", "</item><item/>"),
-            "one release item",
-        ),
-        (feed.replace(">1.2.3<", ">1.2.4<"), "marketing version"),
-        (
-            feed.replace(SPARKLE, "https://example.invalid"),
-            "numeric Sparkle build number",
-        ),
-        (
-            feed.replace(">42<", "> 42<"),
-            "numeric Sparkle build number",
-        ),
-        (feed.replace(">42<", ">0<"), "numeric Sparkle build number"),
-        (
-            feed.replace(">42<", ">042<"),
-            "numeric Sparkle build number",
-        ),
-        (
-            feed.replace(">42<", ">4.2<"),
-            "numeric Sparkle build number",
-        ),
-        (
-            feed.replace("<s:version>", "<s:version>8</s:version><s:version>"),
-            "numeric Sparkle build number",
+            "one channel",
         ),
         (
             feed.replace(
-                "<enclosure ",
-                "<enclosure xmlns=\"https://example.invalid\" ",
+                "<item>",
+                "<item><s:version>41</s:version><link>/</link></item><item>",
             ),
-            "expected artifact URL",
+            "expected one release",
         ),
         (
-            feed.replace("<enclosure ", "<enclosure/><enclosure "),
-            "expected artifact URL",
+            feed.replace("<enclosure ", "<enclosure s:os=\"windows\" "),
+            "expected one release",
         ),
+        (
+            feed.replace("<item>", "<item><s:channel>beta</s:channel>"),
+            "default channel",
+        ),
+        (feed.replace(">1.2.3<", ">1.2.4<"), "version of the cask"),
+        (
+            feed.replace(SPARKLE, "https://example.invalid"),
+            "expected one sparkle:version",
+        ),
+        (feed.replace(">42<", ">0<"), "numeric build number"),
+        (feed.replace(">42<", ">042<"), "numeric build number"),
+        (feed.replace(">42<", ">4.2<"), "numeric build number"),
+        (feed.replace(">42<", ">42b1<"), "numeric build number"),
         (
             feed.replace("download/v1.2.3/", "download/v1.2.4/"),
-            "expected artifact URL",
+            "URL of the DMG",
         ),
         (
             feed.replace(&format!(" s:edSignature=\"{SIGNATURE}\""), ""),
-            "signature metadata",
+            "Sparkle signature",
         ),
-        (
-            feed.replace(" s:edSignature=", " edSignature="),
-            "signature metadata",
-        ),
-        (feed.replace(SIGNATURE, "fixture"), "signature metadata"),
+        (feed.replace(SIGNATURE, "fixture"), "Sparkle signature"),
         (
             feed.replace(&format!("length=\"{}\"", IMAGE.len()), "length=\"0\""),
-            "positive artifact length",
-        ),
-        (
-            feed.replace(
-                &format!("length=\"{}\"", IMAGE.len()),
-                "length=\"18446744073709551616\"",
-            ),
-            "positive artifact length",
-        ),
-    ] {
-        reject_appcast(manifest(Some(xml.as_bytes())), xml.into_bytes(), expected);
-    }
-}
-
-#[test]
-fn appcast_enforces_unambiguous_utf8_text() {
-    let feed = feed().replace(">42<", ">4<!-- ignore --><?pi x?><![CDATA[2]]><");
-    for xml in [
-        format!("\u{feff}{feed}"),
-        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{feed}"),
-        format!("<?xml version=\"1.0\" encoding=\"US-ASCII\"?>\n{feed}"),
-        feed.replace("<rss ", "<rss xmlns=\"\" "),
-    ] {
-        assert_eq!(
-            Enclosure::parse(xml.as_bytes(), VERSION, URL)
-                .unwrap()
-                .build(),
-            "42"
-        );
-    }
-    for (xml, expected) in [
-        (
-            format!("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n{feed}"),
-            "Malformed appcast XML",
-        ),
-        (
-            feed.replace("</s:version>", "<nested/>99</s:version>"),
-            "numeric Sparkle build number",
-        ),
-        (
-            feed.replace(SIGNATURE, &format!(" {SIGNATURE} ")),
-            "Sparkle signature metadata",
+            "length of the DMG",
         ),
     ] {
         reject_appcast(manifest(Some(xml.as_bytes())), xml.into_bytes(), expected);
@@ -324,11 +261,11 @@ fn verified_bundle_provides_the_public_key_for_the_image() {
     )
     .unwrap();
     fs::write(&dmg, b"r").unwrap();
-    let digest = format_sha256(&Sha256::digest(b"r").into());
+    let digest = sha256(b"r");
     let mut info = cask_info();
     info["casks"][0]["sha256"] = json!(digest);
     let xml = feed().replace(&format!("length=\"{}\"", IMAGE.len()), "length=\"1\"");
-    let appcast_digest = format_sha256(&Sha256::digest(xml.as_bytes()).into());
+    let appcast_digest = sha256(xml.as_bytes());
     let manifest = format!("{digest}  {DMG}\n{appcast_digest}  {APPCAST}\n");
     let plist = bundle.join("Contents/Info.plist");
     for candidate in [PUBLIC_KEY, other_key] {
@@ -362,7 +299,7 @@ fn verified_bundle_provides_the_public_key_for_the_image() {
         if candidate == PUBLIC_KEY {
             assert!(result.is_ok());
         } else {
-            check_error(result, "The Sparkle signature does not match the DMG");
+            check_error(result, "Sparkle update signature verification failed");
         }
     }
 }

@@ -6,9 +6,9 @@ license = "MIT"
 publish = false
 
 [dependencies]
+appcast = { version = "=0.1.0", default-features = false }
 object = { version = "0.41", default-features = false, features = ["macho", "read_core", "std"] }
 plist = { version = "1.10", default-features = false }
 serde_json = "1"
 sha2 = { version = "0.11", default-features = false }
-sparkle-release = { git = "https://github.com/naviapps/kiseki.git", rev = "3089283ff7d848fd7bf1a2640f23cefe14315c73" }
 tempfile = "3"

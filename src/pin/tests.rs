@@ -1,6 +1,3 @@
-use sha2::{Digest, Sha256};
-use sparkle_release::format_sha256;
-
 use super::*;
 use crate::CASK_SOURCE;
 
@@ -36,7 +33,7 @@ fn download<'a>(
     checksummed_feed: &str,
     feed: &'a str,
 ) -> impl FnMut(&str, &str, usize) -> Result<Vec<u8>, String> + 'a {
-    let appcast_digest = format_sha256(&Sha256::digest(checksummed_feed).into());
+    let appcast_digest = release::sha256(checksummed_feed.as_bytes());
     let manifest = format!("{digest}  Kiseki.dmg\n{appcast_digest}  appcast.xml\n");
     move |release, name, _| {
         assert_eq!(release, RELEASE);

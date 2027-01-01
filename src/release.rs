@@ -1,10 +1,7 @@
+use appcast::{Appcast, MAX_APPCAST_BYTES, PublicKey, Release};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use sparkle_release::{
-    ArtifactError, Enclosure, MAXIMUM_APPCAST_BYTES, format_sha256, parse_sha256,
-    parse_sha256sum_line,
-};
-use std::{fs::File, path::Path};
+use std::{fs, io, path::Path};
 
 use crate::bundle::Metadata;
 
@@ -55,13 +52,30 @@ fn positive_decimal(text: &str) -> bool {
     !text.starts_with('0') && decimal(text)
 }
 
-fn manifest_digests(contents: &[u8]) -> Result<([u8; 32], [u8; 32]), String> {
+pub(crate) fn is_sha256(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub(crate) fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn manifest_digests(contents: &[u8]) -> Result<(&str, &str), String> {
     let malformed = "Malformed published SHA256SUMS entry";
     let contents = str::from_utf8(contents).map_err(|_| malformed)?;
-    let mut dmg = ([0; 32], 0);
-    let mut appcast = ([0; 32], 0);
+    let mut dmg = ("", 0);
+    let mut appcast = ("", 0);
     for line in contents.lines() {
-        let (digest, name) = parse_sha256sum_line(line).ok_or(malformed)?;
+        let (digest, name) = line
+            .split_once("  ")
+            .filter(|(digest, name)| is_sha256(digest) && !name.is_empty())
+            .ok_or(malformed)?;
         let record = match name {
             DMG => &mut dmg,
             APPCAST => &mut appcast,
@@ -78,18 +92,51 @@ fn manifest_digests(contents: &[u8]) -> Result<([u8; 32], [u8; 32]), String> {
     Ok((one(dmg, DMG)?, one(appcast, APPCAST)?))
 }
 
-fn image_error(path: &Path, error: ArtifactError) -> String {
-    match error {
-        ArtifactError::Read(error) => format!("Could not read {}: {error}", path.display()),
-        ArtifactError::Checksum => "Local DMG checksum differs from published SHA256SUMS".into(),
-        ArtifactError::Length => {
-            "Local DMG length differs from the published appcast enclosure".into()
-        }
-        ArtifactError::SignatureMismatch => {
-            "The Sparkle signature does not match the DMG and bundle public key".into()
-        }
-        error => error.to_string(),
+fn read_release(appcast: &[u8], version: &str) -> Result<Release, String> {
+    let appcast = Appcast::read(appcast).map_err(|error| error.to_string())?;
+    let [release] = appcast.releases() else {
+        return Err("expected one release".into());
+    };
+    let problem = if !positive_decimal(release.build().as_str()) {
+        "expected a numeric build number"
+    } else if release.version() != version {
+        "expected the version of the cask"
+    } else if release.channel().is_some() {
+        "expected a release on the default channel"
+    } else if release.url() != Some(&dmg_url(version)) {
+        "expected the URL of the DMG"
+    } else if release.length().is_none() {
+        "expected the length of the DMG"
+    } else if release.signature().is_none() {
+        "expected a Sparkle signature"
+    } else {
+        return Ok(release.clone());
+    };
+    Err(problem.into())
+}
+
+fn verify_image(image: &LocalImage<'_>, release: &Release, digest: &str) -> Result<(), String> {
+    let path = image.path;
+    let read_error = |error: io::Error| format!("Could not read {}: {error}", path.display());
+    let length = fs::metadata(path).map_err(read_error)?.len();
+    if release.length() != Some(length) {
+        return Err("Local DMG length differs from the published appcast enclosure".into());
     }
+    let contents = fs::read(path).map_err(read_error)?;
+    if sha256(&contents) != digest {
+        return Err("Local DMG checksum differs from published SHA256SUMS".into());
+    }
+    if let Some(bundle) = image.bundle {
+        let failed = "Sparkle update signature verification failed";
+        let key: PublicKey = bundle
+            .sparkle_key(release.build().as_str())?
+            .parse()
+            .map_err(|error| format!("{failed}: {error}"))?;
+        release
+            .verify(contents.as_slice(), &key)
+            .map_err(|error| format!("{failed}: {error}"))?;
+    }
+    Ok(())
 }
 
 fn release_directory(version: &str) -> String {
@@ -110,7 +157,7 @@ pub(crate) fn verify(
     }
     let expected_digest = entry["sha256"]
         .as_str()
-        .filter(|text| parse_sha256(text).is_some())
+        .filter(|text| is_sha256(text))
         .ok_or("Cask must declare a lowercase SHA-256 digest")?;
     verify_release(version, Some(expected_digest), image, download)
 }
@@ -121,43 +168,22 @@ pub(crate) fn verify_release(
     image: Option<LocalImage<'_>>,
     mut download: impl FnMut(&str, &str, usize) -> Result<Vec<u8>, String>,
 ) -> Result<String, String> {
-    let release = release_directory(version);
-    let manifest = download(&release, MANIFEST, MAXIMUM_MANIFEST_BYTES)?;
+    let directory = release_directory(version);
+    let manifest = download(&directory, MANIFEST, MAXIMUM_MANIFEST_BYTES)?;
     let (digest, appcast_digest) = manifest_digests(&manifest)?;
-    let digest = format_sha256(&digest);
     if expected_digest.is_some_and(|expected| expected != digest) {
         return Err("Cask checksum differs from published SHA256SUMS".into());
     }
-    let contents = download(&release, APPCAST, MAXIMUM_APPCAST_BYTES)?;
-    if Sha256::digest(&contents).as_slice() != appcast_digest {
+    let contents = download(&directory, APPCAST, MAX_APPCAST_BYTES)?;
+    if sha256(&contents) != appcast_digest {
         return Err("Published appcast.xml checksum differs from SHA256SUMS".into());
     }
-    let enclosure = Enclosure::parse(&contents, version, &dmg_url(version))
+    let release = read_release(&contents, version)
         .map_err(|error| format!("Could not verify published {APPCAST}: {error}"))?;
-    if !positive_decimal(enclosure.build()) {
-        return Err(format!(
-            "Could not verify published {APPCAST}: Appcast must contain one numeric Sparkle build number"
-        ));
-    }
     if let Some(image) = image {
-        let key = image
-            .bundle
-            .map(|bundle| bundle.sparkle_key(enclosure.build()))
-            .transpose()?;
-        let file = File::open(image.path)
-            .map_err(|error| image_error(image.path, ArtifactError::Read(error)))?;
-        enclosure
-            .verify_artifact(file, Some(&digest), key)
-            .map_err(|error| {
-                let error = image_error(image.path, error);
-                if key.is_some() {
-                    format!("Sparkle update signature verification failed: {error}")
-                } else {
-                    error
-                }
-            })?;
+        verify_image(&image, &release, digest)?;
     }
-    Ok(digest)
+    Ok(digest.to_owned())
 }
 
 #[cfg(test)]
