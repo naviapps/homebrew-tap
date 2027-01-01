@@ -1,6 +1,6 @@
 cask "kiseki" do
-  version "1.0.17"
-  sha256 "a5dcbe73c096f775a8eca7171a8eb6cba7bc7379758481aae1ca606e08dc623d"
+  version "1.0.18"
+  sha256 "ead9fea55acf629a24e7141302af2f9a6efdb488b04439b5da4eedf84a395038"
 
   url "https://github.com/naviapps/kiseki/releases/download/v#{version}/Kiseki.dmg"
   name "Kiseki"
