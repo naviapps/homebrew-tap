@@ -15,7 +15,7 @@ run = [
 ]
 
 [tasks.check.tools]
-"github:jdx/arbitre" = "3.1.0"
+"github:jdx/arbitre" = "3.3.0"
 dprint = "{{ vars.dprint_version }}"
 shellcheck = "0.12.0"
 
