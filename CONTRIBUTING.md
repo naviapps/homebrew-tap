@@ -12,69 +12,48 @@ mise run check
 mise run lint:cask
 ```
 
-These check formatting, workflows, Clippy, verifier fixtures and cask style
-without installing the tap or app. Use `mise run format` to apply formatting.
+Neither check installs the tap or the app. Use `mise run format` to apply
+formatting.
 
-## Pin a stable release
+## Publish a new version
 
-After publishing a stable Kiseki release, pass its exact version without the
-`v` prefix and the final DMG to `cask:pin`.
+1. Publish the stable Kiseki release.
+2. Pin its version, without the `v` prefix:
 
-```sh
-mise run cask:pin -- X.Y.Z --dmg /absolute/path/to/Kiseki.dmg
-git diff -- Casks/kiseki.rb
-```
+   ```sh
+   mise run cask:pin -- X.Y.Z --dmg /absolute/path/to/Kiseki.dmg
+   ```
 
-The pin command checks the published `SHA256SUMS` and versioned appcast before
-updating the cask's version and SHA-256. The optional `--dmg` checks the local
-file's checksum and length. Publish changed artifacts under a new release
-version to preserve existing release assets and pins.
+   This checks the published `SHA256SUMS` and appcast before it updates the
+   cask. The optional `--dmg` also checks your local file.
+3. Review the diff, run the [local checks](#local-checks) and push.
+4. Wait for the [Cask workflow](.github/workflows/cask.yml) to pass before you
+   announce the update.
 
-Review the diff, run the [local checks](#local-checks), and use
-[Cask CI](#cask-ci) to validate the proposed cask before advertising the update.
+Never replace a published DMG. If it has to change, publish a new version.
 
-## Verify a published cask
-
-Run `brew tap naviapps/tap` if needed and
-`brew trust --cask naviapps/tap/kiseki` if Homebrew requires trust.
+## Verify the published cask
 
 ```sh
+brew tap naviapps/tap
 mise run cask:verify-tapped
 ```
 
-The task compares the tapped cask with this checkout, then checks the DMG URL
-and checksum reported by Homebrew against the exact release and verifies the
-versioned appcast. The task disables Homebrew's automatic update. If the cask
-files differ, confirm this checkout contains the current published cask, run
-`brew update` to refresh the installed tap, and rerun the task.
+This checks that the tapped cask equals the one in this checkout, and that its
+URL, checksum and appcast match the release. If the cask files differ, update
+this checkout, run `brew update` and try again. If Homebrew asks you to trust the
+cask, run `brew trust --cask naviapps/tap/kiseki`.
 
-Use `brew livecheck --cask naviapps/tap/kiseki` to check for a newer stable
-release.
+Append `-- --dmg /path/to/Kiseki.dmg` to check a downloaded DMG too, and
+`--sparkle-bundle /path/to/Kiseki.app` to check its Sparkle signature with the
+app of the same release. Verify the code signature of that app first.
 
-To verify the DMG's checksum and length too, append
-`-- --dmg /path/to/Kiseki.dmg` to `mise run cask:verify-tapped`. If you need a
-local copy of the disk image, audit the cask with Homebrew and use the printed
-cache path.
+## Cask workflow
 
-```sh
-HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_DEVELOPER=1 \
-  brew audit --strict --online --skip-style --cask naviapps/tap/kiseki &&
-  HOMEBREW_NO_AUTO_UPDATE=1 brew --cache --cask naviapps/tap/kiseki
-```
+The workflow audits the cask, verifies the DMG and the installed app, and checks
+removal with test files on a disposable macOS runner. Run the removal check only
+there.
 
-With `--dmg`, add `--sparkle-bundle /path/to/Kiseki.app` to check the bundle
-metadata, executable architectures, and Sparkle signature over the DMG. Use the
-app from the same release after verifying its macOS code signature. Run
-`mise run cask:verify -- --help` for verifier options.
-
-## Cask CI
-
-The [Cask workflow](.github/workflows/cask.yml) runs on a disposable macOS host.
-It audits the checkout, verifies the DMG and installed app (checksum, signatures,
-notarization and Gatekeeper), then checks removal with isolated fixtures.
-
-Run cleanup checks only on a disposable runner. Ordinary uninstall must keep
-every fixture. Zap must trash only the
-[reviewed production paths](src/cleanup_fixtures.rs). Review `brew generate-zap`
-suggestions against actual app storage. Preserve QA data, exported presets,
-shared directories and the Keychain.
+An ordinary uninstall must keep every test file. Zap must move only the
+[listed paths](src/cleanup_fixtures.rs) to the Trash, and never exported presets,
+shared directories or the Keychain.
