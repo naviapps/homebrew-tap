@@ -21,16 +21,6 @@ bundle before running the install command.
 Open Kiseki from Applications, [set up gesture permissions](https://kisekiapp.com/getting-started#permissions)
 and [try your first gesture](https://kisekiapp.com/getting-started#first-action).
 
-## Verify the installation
-
-```sh
-brew list --cask --versions kiseki
-```
-
-This shows the version Homebrew recorded. To see the current app version,
-including updates installed by Kiseki, select Kiseki in Applications and choose
-**File > Get Info**.
-
 ## Update
 
 Kiseki can update itself through Sparkle. You can also request an update through
